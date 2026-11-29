@@ -112,8 +112,9 @@ class PaperPositionManager:
             raise ValueError(f"Virtual account #{trade.account_id} not found.")
 
         # Resolve exit price
-        pip_size = self.risk_engine.get_pip_size(trade.symbol)
-        pip_val = self.risk_engine.get_pip_value_per_lot(trade.symbol)
+        # Exness XAU/USD contract = 100 oz (broker spec). PnL is computed
+        # directly as (exit - entry) * contract_size * lots.
+        contract_size = float(self.broker_spec.contract_size)
         if current_price is None:
             stmt = select(Candle).where(Candle.symbol == trade.symbol).order_by(desc(Candle.timestamp)).limit(1)
             c = db.scalars(stmt).first()
@@ -133,13 +134,13 @@ class PaperPositionManager:
         )
         new_rem_lots = round(trade.remaining_position_size - close_lots, 2)
 
-        # Calculate realized PnL
+        # Calculate realized PnL — exact Exness money math.
         if trade.direction == SignalDirection.BUY.value:
-            pips_gain = (current_price - trade.entry_price) / pip_size
+            price_delta = current_price - trade.entry_price
         else:
-            pips_gain = (trade.entry_price - current_price) / pip_size
+            price_delta = trade.entry_price - current_price
 
-        realized_leg_pnl = round(pips_gain * pip_val * close_lots, 2)
+        realized_leg_pnl = round(price_delta * contract_size * close_lots, 2)
         trade.realized_pnl = round(trade.realized_pnl + realized_leg_pnl, 2)
         trade.remaining_position_size = new_rem_lots
         trade.current_price = current_price
@@ -147,6 +148,7 @@ class PaperPositionManager:
 
         # Update account balance and margin
         account.balance = round(account.balance + realized_leg_pnl, 2)
+        print(f"Closed {trade.symbol}: PnL = ${realized_leg_pnl:,.2f}")
 
         if new_rem_lots <= 0.001:
             trade.status = "CLOSED"
@@ -155,9 +157,11 @@ class PaperPositionManager:
             trade.closed_at = now
             trade.margin_used = 0.0
             trade.unrealized_pnl = 0.0
-            # Return R-multiple
-            initial_risk_pips = abs(trade.entry_price - trade.stop_loss) / pip_size
-            initial_risk_usd = max(1.0, initial_risk_pips * pip_val * trade.initial_position_size)
+            # Return R-multiple — $10 risk for a 10-point stop at 0.01 lots.
+            initial_risk_usd = max(
+                1.0,
+                abs(trade.entry_price - trade.stop_loss) * contract_size * trade.initial_position_size,
+            )
             trade.return_r = round(trade.realized_pnl / initial_risk_usd, 2)
 
             # Lifecycle cleanup only: retire the consumed signal and drop the
@@ -273,7 +277,7 @@ class PaperPositionManager:
         for t in trades:
             price = prices.get(t.symbol, t.current_price)
             pip_size = self.risk_engine.get_pip_size(t.symbol)
-            pip_val = self.risk_engine.get_pip_value_per_lot(t.symbol)
+            contract_size = float(self.broker_spec.contract_size)  # Exness XAU/USD = 100
             account = db.get(VirtualAccount, t.account_id)
 
             # -------------------------------------------------------------
@@ -316,7 +320,9 @@ class PaperPositionManager:
             if t.direction == SignalDirection.BUY.value:
                 pips_gain = (price - t.entry_price) / pip_size
                 t.pnl_pips = round(pips_gain, 1)
-                t.unrealized_pnl = round(pips_gain * pip_val * t.remaining_position_size, 2)
+                t.unrealized_pnl = round(
+                    (price - t.entry_price) * contract_size * t.remaining_position_size, 2
+                )
 
                 # 1. Stop Loss Check
                 if price <= t.stop_loss:
@@ -358,7 +364,9 @@ class PaperPositionManager:
             else:  # SELL Position
                 pips_gain = (t.entry_price - price) / pip_size
                 t.pnl_pips = round(pips_gain, 1)
-                t.unrealized_pnl = round(pips_gain * pip_val * t.remaining_position_size, 2)
+                t.unrealized_pnl = round(
+                    (t.entry_price - price) * contract_size * t.remaining_position_size, 2
+                )
 
                 # 1. Stop Loss Check
                 if price >= t.stop_loss:
