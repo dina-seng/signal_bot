@@ -38,6 +38,18 @@ _TIMEFRAME_MINUTES: dict[str, float] = {
 # Backwards-compatible alias; the authoritative bound lives in settings.MAX_LOT_SIZE.
 MAX_LOT_SIZE: float = 100.0
 
+# Month 1 Fixed-Gap model: no dynamic Risk Engine, no ATR, no risk percentages.
+FIXED_LOT_SIZE = 0.01
+FIXED_SL_GAP = 10.00
+FIXED_TP_GAP = 25.00
+
+
+def fixed_gap_levels(direction: SignalDirection, entry_price: float) -> tuple[float, float]:
+    """Return (stop_loss, take_profit_1) at fixed gaps from the entry price."""
+    if direction == SignalDirection.BUY:
+        return round(entry_price - FIXED_SL_GAP, 5), round(entry_price + FIXED_TP_GAP, 5)
+    return round(entry_price + FIXED_SL_GAP, 5), round(entry_price - FIXED_TP_GAP, 5)
+
 
 class InsufficientRiskBudgetError(ValueError):
     """Raised when the configured risk budget cannot fund even the minimum lot.
@@ -508,74 +520,16 @@ class PaperOrderExecutor:
         else:
             raise ValueError(f"Unsupported order_type '{order.order_type}'. Use MARKET, LIMIT, or STOP.")
 
-        # 4. Resolve Stop Loss & Take Profits
-        sl = order.stop_loss
-        tp1 = order.take_profit_1
-        tp2 = order.take_profit_2
+        # 4. Fixed-Gap SL/TP from the ACTUAL fill price. No Risk Engine, no ATR,
+        #    no risk percentages: SL = entry -/+10, TP = entry +/-25.
+        sl, tp1 = fixed_gap_levels(order.direction, exec_entry)
+        tp2 = None
 
-        if not order.dynamic_tp_from_sl and status == "OPEN" and not tp1 and not tp2:
-            raise ValueError(
-                "Unmanaged position rejected: at least one take-profit target is required."
-            )
-
-        if order.dynamic_tp_from_sl:
-            # Signal execution: the SL was derived from the entry-timeframe
-            # structure. Derive the final TP from the ACTUAL fill price so the
-            # 1:3 geometry is exact, with no HTF input and no SL-distance gate.
-            if sl is None:
-                raise ValueError("Dynamic TP requires a resolved structural stop loss.")
-            sl_distance = abs(exec_entry - sl)
-            if sl_distance <= 0:
-                raise ValueError("Invalid stop distance: entry and stop loss are equal.")
-            rr = float(settings.MIN_RR_TP1)
-            tp_distance = sl_distance * rr
-            tp1 = round(
-                exec_entry + tp_distance
-                if order.direction == SignalDirection.BUY
-                else exec_entry - tp_distance,
-                5,
-            )
-            tp2 = None  # one final 3R target
-        else:
-            if not sl or not tp1:
-                risk_res = self.risk_engine.calculate_trade_risk(
-                    symbol=order.symbol,
-                    direction=order.direction,
-                    entry_price=exec_entry,
-                    account_balance=account.balance,
-                    risk_percent=order.risk_percent or settings.MAX_RISK_PERCENT,
-                )
-                sl = sl or risk_res.stop_loss
-                tp1 = tp1 or risk_res.take_profit_1
-                tp2 = tp2 or risk_res.take_profit_2
-
-        if status == "OPEN" and (sl is None or (tp1 is None and tp2 is None)):
-            raise ValueError(
-                "Unmanaged position rejected: a stop loss and at least one take-profit "
-                "target are required."
-            )
-
-        # 5. Dynamic User Risk Profile — fixed lot, no SL-distance sizing.
-        profile = self.resolve_user_risk_profile(db, account, order.symbol)
-        distance = abs(exec_entry - sl) if sl is not None else 0.0
-        if order.position_size is not None:
-            # Explicit operator override (manual order) — honour it, floored to grid.
-            lots = float(self.broker_spec.floor_lots(Decimal(str(order.position_size))))
-        else:
-            # Signals always execute the profile's fixed lot (0.01 by default).
-            # Wide structural stops are accepted; they are never a rejection reason.
-            lots = profile.lot_size
-        lots = max(float(self.broker_spec.min_lot), min(float(settings.MAX_LOT_SIZE), lots))
-
-        actual_risk_usd = float(
-            Decimal(str(lots)) * profile.contract_size * Decimal(str(distance))
-        )
-        actual_risk_pct = (actual_risk_usd / profile.balance * 100.0) if profile.balance else 0.0
+        # 5. Fixed 0.01 lot for every paper trade — no risk-based sizing.
+        lots = FIXED_LOT_SIZE
         logger.info(
-            f"PAPER SIZING [{profile.broker_profile}] {order.symbol}: "
-            f"distance={distance:.5f} fixed_lot={lots:.4f} "
-            f"risk=${actual_risk_usd:.2f} ({actual_risk_pct:.2f}%) "
-            f"budget=${profile.risk_budget_usd:.2f} rr={settings.MIN_RR_TP1}"
+            f"PAPER SIZING [fixed-gap] {order.symbol}: entry={exec_entry:.5f} "
+            f"lot={lots:.4f} SL={sl:.5f} TP={tp1:.5f}"
         )
 
         # 6. Margin Validation
@@ -747,36 +701,24 @@ class PaperOrderExecutor:
         #    signal-generation time and may be 15–60 minutes stale.
         live_price = self.get_latest_market_price(db, target_signal.symbol)
 
-        # 3. STRICT ENTRY-TIMEFRAME LOCK.
-        #    The persisted signal's timeframe is authoritative. A 15m signal can
-        #    only ever see 15m candles here: no 1H/4H query, no HTF structure, no
-        #    stored HTF-derived SL/TP. The client-supplied timeframe is ignored.
-        entry_timeframe = (
-            str(target_signal.timeframe or request.timeframe or "15m").lower().strip()
-        )
-        pip_size = self.risk_engine.get_pip_size(target_signal.symbol)
-        levels = self.resolve_signal_levels(
-            db=db,
-            signal=target_signal,
-            entry_price=live_price,
-            timeframe=entry_timeframe,
-            pip_size=pip_size,
+        # 3. Fixed-Gap gate levels — no Risk Engine, no ATR, no risk %.
+        #    The executor re-derives the final levels from the actual fill.
+        gate_sl, gate_tp = fixed_gap_levels(
+            SignalDirection(target_signal.direction), live_price
         )
         logger.info(
-            f"STRUCTURAL LEVELS [{entry_timeframe}] Signal #{target_signal.id} "
-            f"{target_signal.symbol} {levels.direction}: "
-            f"entry={levels.entry_price:.5f} SL={levels.stop_loss:.5f} "
-            f"({levels.source}) sl_dist={levels.sl_distance:.5f} "
-            f"TP={levels.take_profit_1:.5f} RR={levels.rr_multiple}"
+            f"FIXED-GAP LEVELS Signal #{target_signal.id} {target_signal.symbol} "
+            f"{target_signal.direction}: entry={live_price:.5f} "
+            f"SL={gate_sl:.5f} TP={gate_tp:.5f}"
         )
 
-        # The live-price gate validates the exact levels the Risk Engine placed.
+        # The live-price gate validates the exact fixed levels used for this trade.
         self.validate_signal_before_execution(
             db=db,
             signal=target_signal,
             current_price=live_price,
-            stop_loss=levels.stop_loss,
-            take_profit_1=levels.take_profit_1,
+            stop_loss=gate_sl,
+            take_profit_1=gate_tp,
         )
 
         # Log advisory warning if present on the signal without raising an exception
@@ -789,22 +731,16 @@ class PaperOrderExecutor:
                 )
                 break
 
-        # The Risk Engine already produced the final SL and 3R TP. Execution
-        # must use those levels verbatim — no second derivation from the fill.
+        # The executor applies the fixed 10/25 gaps from the actual fill price.
         order = PaperOrderCreate(
             account_id=request.account_id,
             symbol=target_signal.symbol,
             direction=SignalDirection(target_signal.direction),
             order_type="MARKET",
-            risk_percent=request.risk_percent,
-            stop_loss=levels.stop_loss,
-            take_profit_1=levels.take_profit_1,
-            take_profit_2=levels.take_profit_2,
-            dynamic_tp_from_sl=False,
             signal_id=target_signal.id,
         )
 
-        # 4. Execute at live market price with the fixed profile lot (0.01).
+        # 4. Execute at live market price with a fixed 0.01 lot and 10/25 gaps.
         trade = self.execute_order(db=db, order=order, current_market_price=live_price)
 
         # 5. Explicitly persist the running position as OPEN. This is the single

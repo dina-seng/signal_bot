@@ -306,19 +306,8 @@ class AutomatedMarketScanner:
         live_price = self.paper_service.order_executor.get_latest_market_price(
             db, db_signal.symbol
         )
-        levels = self.paper_service.resolve_signal_levels(
-            db=db,
-            signal=db_signal,
-            entry_price=live_price,
-            timeframe="15m",
-        )
-        if levels.sl_distance > settings.AUTO_EXEC_MAX_SL_POINTS:
-            logger.info(
-                f"Auto-execution skipped: 15m structural SL {levels.sl_distance:.2f} points "
-                f"exceeds cap {settings.AUTO_EXEC_MAX_SL_POINTS:.2f} for {sig.symbol}."
-            )
-            skip_signal_from_response(db, sig, "SL beyond auto-execution cap")
-            return None
+        # Fixed-Gap model: the executor always uses a 10-point stop (below the
+        # AUTO_EXEC_MAX_SL_POINTS cap), so no dynamic SL calculation is needed.
 
         rejection_reason: Optional[str] = None
         try:
