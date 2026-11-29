@@ -2,7 +2,7 @@
 """Month 1 fresh start: surgically wipe paper-trading history and reset balance.
 
 Wipes ONLY paper-trading / signal history and sets every virtual account to
-exactly $100.00. Historical OHLCV data in the `candles` table is NEVER touched
+exactly $1,000.00. Historical OHLCV data in the `candles` table is NEVER touched
 (the bot needs it to compute indicators when it wakes up).
 
 Usage (run from the repo root, or from server/ with `python scripts/...`):
@@ -45,7 +45,7 @@ from app.core.config import settings  # noqa: E402
 # Reset configuration
 # --------------------------------------------------------------------------- #
 
-TARGET_BALANCE = 100.00
+TARGET_BALANCE = 1000.00
 
 # Tables whose rows are deleted for a clean Month 1.
 # IMPORTANT: there is NO separate `positions` table in this schema. Open and
@@ -62,7 +62,7 @@ TABLES_TO_WIPE = (
 # Tables that must never be modified by this script.
 PROTECTED_TABLES = frozenset({"candles"})
 
-# After clearing the old ledger, write one fresh opening deposit of $100.00 so
+# After clearing the old ledger, write one fresh opening deposit of $1,000.00 so
 # the new ledger starts at a known, auditable state. Set to False to leave the
 # ledger completely empty.
 WRITE_OPENING_LEDGER_ENTRY = True
@@ -109,7 +109,7 @@ def count_rows(conn, name: str) -> int:
 
 
 def reset_balances(conn) -> tuple[int, list[int]]:
-    """Set every virtual account to exactly $100.00; insert one if none exist.
+    """Set every virtual account to exactly $1,000.00; insert one if none exist.
 
     Returns (number_of_accounts_updated, list_of_account_ids).
     """
@@ -156,7 +156,7 @@ def reset_balances(conn) -> tuple[int, list[int]]:
                 {"id": account_ids[0]},
             )
     else:
-        # No account record at all: create the primary one at exactly $100.00.
+        # No account record at all: create the primary one at exactly $1,000.00.
         conn.execute(
             text(
                 """
@@ -222,7 +222,7 @@ def print_plan(conn=None) -> None:
             print(f"  - {name:<24} {'table absent - skipped':>22}")
     print()
     print("Balance action : UPDATE/INSERT virtual_accounts -> "
-          "balance=equity=free_margin=initial_balance=$100.00, margin_used=0.0")
+          "balance=equity=free_margin=initial_balance=$1,000.00, margin_used=0.0")
     print("Preserved      : candles (NEVER deleted) + structure_events, "
           "liquidity_events, news_events")
 
@@ -306,7 +306,7 @@ def execute_reset() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Surgically wipe paper-trading history and reset balance to $100.00."
+        description="Surgically wipe paper-trading history and reset balance to $1,000.00."
     )
     parser.add_argument(
         "--confirm",

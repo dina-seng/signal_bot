@@ -112,7 +112,7 @@ TF_4H = timedelta(hours=4)
 # identical signal population for a like-for-like execution-model comparison.
 DEFAULT_CACHE_DB = SERVER_ROOT / "data" / "xauusd_15m_fixed_gap_cache.sqlite3"
 DEFAULT_CKPT_DIR = SERVER_ROOT / "data" / "fixed_gap_signal_checkpoints"
-DEFAULT_REPORT = REPO_ROOT / "reports" / "dynamic_buffered" / "backtest_report.txt"
+DEFAULT_REPORT = REPO_ROOT / "reports" / "dynamic_buffered" / "november_2026_1000_report.txt"
 
 WINDOW_DAYS = 45          # 45d * 96 bars/day = 4,320 bars < provider outputsize cap (5,000)
 MAX_SPLIT_DEPTH = 6       # bisect an errored window down to ~0.7 days to find the true edge
@@ -120,8 +120,13 @@ WARMUP_BARS = 100         # indicator warm-up; signals before this are not evalu
 MAX_FETCH_LIMIT = 5000
 
 YEARS = list(range(2020, 2027))
-# Starting balance used only to express drawdown in % (matches VirtualAccountManager default).
-DEFAULT_START_BALANCE = 10000.0
+
+# One-month run: November 2026, $1,000 starting balance. Execution geometry is
+# unchanged (min 20pt SL / 25pt cap, 3:1 TP, 0.01 lot, contract 100).
+START = datetime(2026, 11, 1, tzinfo=timezone.utc)
+END = datetime(2026, 12, 1, tzinfo=timezone.utc)
+STARTING_BALANCE = 1000.00
+DEFAULT_START_BALANCE = STARTING_BALANCE
 
 
 # ---------------------------------------------------------------------------
@@ -828,6 +833,11 @@ def build_report(
             f"{first.isoformat()}; no bars fabricated, interpolated or padded.)")
     else:
         add(f"  ✅ Full requested {requested_start:%Y-%m-%d} coverage confirmed.")
+    if last.date() < requested_end.date():
+        add(f"  ⚠️ Data coverage ENDS {last:%Y-%m-%d}, BEFORE the requested "
+            f"{requested_end:%Y-%m-%d} boundary (month not finished / not yet cached). "
+            f"Only real bars through {last.isoformat()} are used; nothing fabricated, "
+            "interpolated or padded.")
     add(f"  Bars evaluated    : {evaluated:,} (warm-up {WARMUP_BARS} skipped; "
         f"{eval_errors} evaluation error(s); {months_computed} month(s), "
         f"{'resumed from cache' if resumed else 'computed fresh'}).")
@@ -927,6 +937,71 @@ def _entry_tp_example() -> str:
 
 
 # ---------------------------------------------------------------------------
+# One-month equity report (trade-by-trade balance tracking)
+# ---------------------------------------------------------------------------
+def build_monthly_report(sim: SimResult, start_balance: float) -> str:
+    """Monthly report with a running balance for every closed trade."""
+    trades = list(sim.trades)
+    wins = [t for t in trades if t.pnl > 0]
+    losses = [t for t in trades if t.pnl <= 0]
+    gross_profit = sum(t.pnl for t in wins)
+    gross_loss = -sum(t.pnl for t in losses)
+    net = sum(t.pnl for t in trades)
+    ending = start_balance + net
+    win_rate = (100.0 * len(wins) / len(trades)) if trades else None
+
+    L: List[str] = []
+    add = L.append
+    add("=" * 100)
+    add(f"{START.strftime('%B %Y').upper()} MONTHLY REPORT - DYNAMIC BUFFERED "
+        "(min 20pt SL, 3:1 RR, 0.01 lot)")
+    add("=" * 100)
+    add(f"  Starting Balance: ${start_balance:,.2f}")
+    add(f"  Total Trades: {len(trades):,}")
+    add(f"  Wins / Losses: {len(wins):,} / {len(losses):,}")
+    add(f"  Win Rate %: {_fmt_num(win_rate)}%")
+    add(f"  Gross Profit $: ${gross_profit:,.2f}")
+    add(f"  Gross Loss $: ${gross_loss:,.2f}")
+    add(f"  Net PnL $: ${net:,.2f}")
+    add(f"  Ending Balance: ${ending:,.2f}")
+
+    balance = start_balance
+    peak = balance
+    max_dd = 0.0
+    streak = 0
+    longest_streak = 0
+    log_lines: List[str] = []
+    for number, t in enumerate(trades, 1):
+        balance += t.pnl
+        peak = max(peak, balance)
+        max_dd = max(max_dd, peak - balance)
+        if t.pnl <= 0:
+            streak += 1
+            longest_streak = max(longest_streak, streak)
+        else:
+            streak = 0
+        log_lines.append(
+            f"  {number:>4} | {t.decision_time.strftime('%Y-%m-%d %H:%M')} | "
+            f"{t.direction:<4} | {t.entry:>9.2f} | {t.sl:>9.2f} | {t.tp:>9.2f} | "
+            f"{'WIN' if t.pnl > 0 else 'LOSS':<4} | {t.pnl:>+9.2f} | ${balance:>+11,.2f}"
+        )
+    add(f"  Max Drawdown from peak ($): ${max_dd:,.2f}")
+    add(f"  Longest losing streak: {longest_streak}")
+    add("")
+    add("TRADE-BY-TRADE LOG (date = signal/decision time, UTC; running balance after the trade)")
+    add("    #  | Date / Time      | Dir  |     Entry |        SL |        TP | Outcome |     PnL $ | Running Balance")
+    add("  " + "-" * 100)
+    if log_lines:
+        add("\n".join(log_lines))
+    else:
+        add(f"  (no closed trades in {START.strftime('%B %Y')})")
+    add("=" * 100)
+    add(f"*** ENDING BALANCE: ${ending:,.2f} ***")
+    add("=" * 100)
+    return "\n".join(L)
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
@@ -934,8 +1009,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--cache-db", default=str(DEFAULT_CACHE_DB))
     p.add_argument("--ckpt-dir", default=str(DEFAULT_CKPT_DIR))
     p.add_argument("--out-file", default=str(DEFAULT_REPORT))
-    p.add_argument("--start-date", default="2020-01-01")
-    p.add_argument("--end-date", default=None, help="default: now (UTC)")
+    p.add_argument("--start-date", default=START.strftime("%Y-%m-%d"))
+    p.add_argument("--end-date", default=END.strftime("%Y-%m-%d"),
+                   help="default: 2026-12-01, i.e. the November 2026 month boundary")
     p.add_argument("--window-days", type=int, default=WINDOW_DAYS)
     p.add_argument("--refresh-data", action="store_true",
                    help="re-fetch every window instead of reusing cached ranges")
@@ -945,8 +1021,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
                    help="debug only: process only the first N months")
     p.add_argument("--stress-cost", type=float, default=0.40,
                    help="extra round-trip cost ($) for the stress line")
-    p.add_argument("--starting-balance", type=float, default=DEFAULT_START_BALANCE,
-                   help="base for drawdown %% only (default: $10,000 paper account)")
+    p.add_argument("--starting-balance", type=float, default=STARTING_BALANCE,
+                   help="account balance used for the monthly equity curve (default: $1,000.00)")
     return p.parse_args(argv)
 
 
@@ -958,25 +1034,43 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.end_date else datetime.now(timezone.utc)
     )
 
+    print(f"[*] DYNAMIC SMC BACKTEST - {START.strftime('%B %Y').upper()} "
+          f"(${STARTING_BALANCE:.2f} start) - starting", flush=True)
+    print(f"[*] Requested range: {requested_start.isoformat()} -> {requested_end.isoformat()}", flush=True)
+
     cache_db = Path(args.cache_db)
     cache_db.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(cache_db))
     _init_cache(conn)
 
-    print("[*] DYNAMIC SMC BACKTEST (min 20pt SL buffer) - starting", flush=True)
-    client = httpx.AsyncClient(timeout=30.0)
-    provider = TwelveDataProvider(http_client=client)
+    # Reuse the existing 2020-2026 cache when it already covers the requested
+    # month: no network call, no fabricated bars.
+    cached = _load_cached_bars(conn)
+    # No provider call when the cache starts at/before the requested month and
+    # either reaches its end or the requested end is in the future (there are
+    # no bars to fetch beyond "now"). Any shortfall is reported, never padded.
+    if cached and cached[0].timestamp <= requested_start and (
+        cached[-1].timestamp >= requested_end
+        or requested_end > datetime.now(timezone.utc)
+    ):
+        print(f"[data] cached 15m bars through {cached[-1].timestamp.isoformat()} "
+              "reuse as-is; no provider fetch (future window / full coverage).",
+              flush=True)
+        fetch = FetchStats()
+    else:
+        client = httpx.AsyncClient(timeout=30.0)
+        provider = TwelveDataProvider(http_client=client)
 
-    async def _run_fetch() -> FetchStats:
-        try:
-            return await fetch_missing(
-                conn, provider, requested_start, requested_end,
-                args.window_days, args.refresh_data,
-            )
-        finally:
-            await client.aclose()
+        async def _run_fetch() -> FetchStats:
+            try:
+                return await fetch_missing(
+                    conn, provider, requested_start, requested_end,
+                    args.window_days, args.refresh_data,
+                )
+            finally:
+                await client.aclose()
 
-    fetch = asyncio.run(_run_fetch())
+        fetch = asyncio.run(_run_fetch())
 
     bars = _load_cached_bars(conn)
     conn.close()
@@ -999,25 +1093,44 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     signals, evaluated, eval_errors, months, resumed = load_or_compute_signals(
         bars, args.no_resume, Path(args.ckpt_dir), args.max_months,
     )
-    print(f"[*] Signals: {sum(1 for _ in signals):,} signal bar(s)", flush=True)
+    print(f"[*] Signals loaded from checkpoints: {sum(1 for _ in signals):,} signal bar(s)", flush=True)
+
+    # Restrict the simulation to October 2026. Keep the full bar history so
+    # indicator warm-up and the structural-SL lookback window stay identical to
+    # the signal-generation path; only the EXIT horizon is capped at month end.
+    month_end_idx = max(
+        (i for i, b in enumerate(bars) if b.timestamp < requested_end), default=-1
+    )
+    if month_end_idx < 0:
+        print("FATAL: no 15m bars inside the requested month.", file=sys.stderr)
+        return 2
+    sim_bars = bars[:month_end_idx + 1]
+    month_signals = [
+        s for s in signals if requested_start <= s.decision_time < requested_end
+    ]
+    print(f"[*] {START.strftime('%B %Y')} signals: {len(month_signals):,}; "
+          f"simulation horizon ends {sim_bars[-1].timestamp.isoformat()}", flush=True)
+
     print("[*] Simulating FIXED 10/25 model ...", flush=True)
-    fixed_sim = simulate_fixed_gap(signals, bars, half_spread, usd_per_price_point)
+    fixed_sim = simulate_fixed_gap(month_signals, sim_bars, half_spread, usd_per_price_point)
     print(f"[*]   {len(fixed_sim.trades):,} trade(s) taken", flush=True)
-    print("[*] Simulating DYNAMIC BUFFERED model (min 20pt SL, 1:3 TP) ...", flush=True)
-    dyn_sim = simulate_dynamic_buffered(signals, bars, half_spread, usd_per_price_point)
+    print("[*] Simulating DYNAMIC BUFFERED model (min 20pt SL, 3:1 TP) ...", flush=True)
+    dyn_sim = simulate_dynamic_buffered(month_signals, sim_bars, half_spread, usd_per_price_point)
     print(f"[*]   {len(dyn_sim.trades):,} trade(s) taken", flush=True)
 
     report = build_report(
-        args, bars, fetch, requested_start, requested_end,
+        args, sim_bars, fetch, requested_start, requested_end,
         fixed_sim, dyn_sim,
         evaluated, eval_errors, months, resumed, half_spread,
         usd_per_price_point, args.starting_balance,
     )
+    monthly = build_monthly_report(dyn_sim, args.starting_balance)
     print(report, flush=True)
+    print(monthly, flush=True)
 
     out_file = Path(args.out_file)
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    out_file.write_text(report + "\n", encoding="utf-8")
+    out_file.write_text(report + "\n\n" + monthly + "\n", encoding="utf-8")
     print(f"[*] Report also written to {out_file}", flush=True)
     return 0
 

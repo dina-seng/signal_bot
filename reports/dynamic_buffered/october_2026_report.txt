@@ -1,0 +1,97 @@
+========================================================================================
+DYNAMIC SMC BACKTEST - MINIMUM SL BUFFER (MIN_SL_POINTS = 20.0)
+========================================================================================
+EXECUTION MODEL (levels imported from the LIVE RiskEngine, not re-implemented)
+  Signal  : REAL SMCStrategy.analyze on each closed 15m bar; BUY/SELL only, score >= 60.0 (DEFAULT_MIN_SCORE). SAME signals as the fixed model.
+  Entry   : signal 15m CLOSE +/- half-spread (0.5 x pip_size = 0.05) -> round(..., 5), same as order_executor.execute_order.
+  SL      : LIVE RiskEngine.resolve_levels on 15m candles up to the signal bar: nearest swing low/high + 0.5*ATR(14).
+            If structural SL distance < 20 points -> WIDEN to exactly 20 points (Option A, never reject). Engine cap: 25 points.
+  TP      : DYNAMIC 3.0:1 from the final SL distance (settings.MIN_RR_TP1). No fixed 25-point target.
+  Lot     : FIXED 0.01 x contract 100 -> $1.00 per 1.00 price point => typical risk $20-$25, reward $60-$75.
+  Resolve : SUBSEQUENT bars' High/Low; BUY SL if Low<=SL / TP if High>=TP; SELL mirrored.
+            BOTH hit in one candle -> SL priority (conservative, matches live).
+  Slots   : ONE open trade at a time; overlapping signals skipped and counted.
+  Dedup   : opportunity_key = XAU/USD_1h_<DIR>_<last closed 1h bar ts> (smc_baseline_v2 convention).
+  Costs   : half-spread embedded in entry; NO extra slippage/commission.
+
+COVERAGE / HONESTY GUARD (shared cache + checkpoints with backtest_fixed_gap.py)
+  Requested range   : 2026-10-01 -> 2026-11-01 UTC
+  Actual range      : 2020-01-24T02:00:00+00:00 -> 2026-10-30T20:45:00+00:00
+  Total 15m bars    : 159,255
+  Fetch this run    : 0 window(s), 0 new cached bars, 0 empty, 0 error(s).
+  ✅ Full requested 2026-10-01 coverage confirmed.
+  Bars evaluated    : 160,995 (warm-up 100 skipped; 0 evaluation error(s); 83 month(s), resumed from cache).
+  Qualifying signals: 122 signal bar(s) (score >= 60.0).
+  Distinct opps     : 32 (dedup skipped 90).
+  Trades taken      : dynamic 10 / fixed 15 (single-slot skipped 22 / 17; 0 still open at end of data).
+
+MINIMUM SL BUFFER DIAGNOSTICS
+  Stops widened to 20pt floor : 10 / 10 (100.0%).
+  Final SL distance (points) min / avg / max : 20.05 / 20.05 / 20.05.
+
+HEADLINE - DYNAMIC BUFFERED MODEL (half-spread in entry, no extra cost)
+  Total Trades | Win Rate % | Net PnL ($) | Profit Factor | Max Drawdown ($ / %) | Expectancy ($/trade) | Avg Win / Avg Loss
+           10 |      10.00% |      -120.30 |          0.33 |   120.30 / 120.30% |              -12.03 |    60.15 /     20.05
+  (gross profit $60.15 | gross loss $180.45 | starting balance $100.00 used only for drawdown %)
+
+========================================================================================
+COMPARISON: [Fixed 10/25 Model] vs [Dynamic Buffered Model (Min 20pt SL)]
+========================================================================================
+  Model                                  | Trades | Win Rate |  Net PnL $ | Profit Factor | Max Drawdown $ (%)
+  --------------------------------------------------------------------------------------------------------
+  Fixed 10/25 Model                      |     15 |   13.33% |      -80.00 |         0.38 |      85.00 (85.00%)
+  Dynamic Buffered (Min 20pt SL)         |     10 |   10.00% |     -120.30 |         0.33 |     120.30 (120.30%)
+  Delta (Dynamic - Fixed)                |     -5 |   -3.33% |      -40.30 |        -0.05 |     +35.30
+  --------------------------------------------------------------------------------------------------------
+  Break-even win rate: fixed 2.5:1 = 28.57% | dynamic 3.0:1 = 25.00%.
+  NOTE: identical bar data, SMC signals and single-slot sequencing; only SL/TP geometry differs.
+
+STRESS - additional $0.40 round-trip per trade (applied to both models' PnL)
+  Fixed 10/25   : net $-86.00, win rate 13.33%, PF 0.36.
+  Dynamic buffer: net $-124.30, win rate 10.00%, PF 0.32.
+
+YEAR-BY-YEAR - DYNAMIC BUFFERED (grouped by signal/decision year)
+  Year | Trades | Wins | Win %   | Net PnL ($) | PF     | Expectancy | Avg Win | Avg Loss
+  ----------------------------------------------------------------------------------------------
+  2020 |      - |    - |       - |            - |      - |          - |        - |         -
+  2021 |      - |    - |       - |            - |      - |          - |        - |         -
+  2022 |      - |    - |       - |            - |      - |          - |        - |         -
+  2023 |      - |    - |       - |            - |      - |          - |        - |         -
+  2024 |      - |    - |       - |            - |      - |          - |        - |         -
+  2025 |      - |    - |       - |            - |      - |          - |        - |         -
+  2026 |     10 |    1 |   10.00% |      -120.30 |   0.33 |     -12.03 |    60.15 |     20.05
+
+VERDICT vs BREAK-EVEN WIN RATE
+  DYNAMIC win rate = 10.00% -> FAIL (below 25.00% break-even).
+========================================================================================
+
+====================================================================================================
+OCTOBER 2026 MONTHLY REPORT - DYNAMIC BUFFERED (min 20pt SL, 3:1 RR, 0.01 lot)
+====================================================================================================
+  Starting Balance: $100.00
+  Total Trades: 10
+  Wins / Losses: 1 / 9
+  Win Rate %: 10.00%
+  Gross Profit $: $60.15
+  Gross Loss $: $180.45
+  Net PnL $: $-120.30
+  Ending Balance: $-20.30
+  Max Drawdown from peak ($): $120.30
+  Longest losing streak: 6
+
+TRADE-BY-TRADE LOG (date = signal/decision time, UTC; running balance after the trade)
+    #  | Date / Time      | Dir  |     Entry |        SL |        TP | Outcome |     PnL $ | Running Balance
+  ----------------------------------------------------------------------------------------------------
+     1 | 2026-10-05 16:00 | BUY  |   4136.86 |   4116.81 |   4197.01 | LOSS |    -20.05 | $     +79.95
+     2 | 2026-10-06 11:00 | BUY  |   4158.72 |   4138.67 |   4218.87 | LOSS |    -20.05 | $     +59.90
+     3 | 2026-10-07 18:00 | SELL |   4110.16 |   4130.21 |   4050.01 | LOSS |    -20.05 | $     +39.85
+     4 | 2026-10-08 11:00 | BUY  |   4120.71 |   4100.66 |   4180.86 | WIN  |    +60.15 | $    +100.00
+     5 | 2026-10-12 07:00 | BUY  |   4185.18 |   4165.13 |   4245.33 | LOSS |    -20.05 | $     +79.95
+     6 | 2026-10-12 14:00 | BUY  |   4173.32 |   4153.27 |   4233.47 | LOSS |    -20.05 | $     +59.90
+     7 | 2026-10-16 16:00 | SELL |   4168.89 |   4188.94 |   4108.74 | LOSS |    -20.05 | $     +39.85
+     8 | 2026-10-21 16:00 | BUY  |   4132.35 |   4112.30 |   4192.50 | LOSS |    -20.05 | $     +19.80
+     9 | 2026-10-23 10:00 | SELL |   4023.37 |   4043.42 |   3963.22 | LOSS |    -20.05 | $      -0.25
+    10 | 2026-10-27 23:00 | BUY  |   4062.93 |   4042.88 |   4123.08 | LOSS |    -20.05 | $     -20.30
+====================================================================================================
+*** ENDING BALANCE: $-20.30 ***
+====================================================================================================
