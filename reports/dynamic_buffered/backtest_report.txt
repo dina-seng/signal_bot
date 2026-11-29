@@ -1,0 +1,66 @@
+========================================================================================
+DYNAMIC SMC BACKTEST - MINIMUM SL BUFFER (MIN_SL_POINTS = 20.0)
+========================================================================================
+EXECUTION MODEL (levels imported from the LIVE RiskEngine, not re-implemented)
+  Signal  : REAL SMCStrategy.analyze on each closed 15m bar; BUY/SELL only, score >= 60.0 (DEFAULT_MIN_SCORE). SAME signals as the fixed model.
+  Entry   : signal 15m CLOSE +/- half-spread (0.5 x pip_size = 0.05) -> round(..., 5), same as order_executor.execute_order.
+  SL      : LIVE RiskEngine.resolve_levels on 15m candles up to the signal bar: nearest swing low/high + 0.5*ATR(14).
+            If structural SL distance < 20 points -> WIDEN to exactly 20 points (Option A, never reject). Engine cap: 25 points.
+  TP      : DYNAMIC 3.0:1 from the final SL distance (settings.MIN_RR_TP1). No fixed 25-point target.
+  Lot     : FIXED 0.01 x contract 100 -> $1.00 per 1.00 price point => typical risk $20-$25, reward $60-$75.
+  Resolve : SUBSEQUENT bars' High/Low; BUY SL if Low<=SL / TP if High>=TP; SELL mirrored.
+            BOTH hit in one candle -> SL priority (conservative, matches live).
+  Slots   : ONE open trade at a time; overlapping signals skipped and counted.
+  Dedup   : opportunity_key = XAU/USD_1h_<DIR>_<last closed 1h bar ts> (smc_baseline_v2 convention).
+  Costs   : half-spread embedded in entry; NO extra slippage/commission.
+
+COVERAGE / HONESTY GUARD (shared cache + checkpoints with backtest_fixed_gap.py)
+  Requested range   : 2020-01-01 -> 2026-11-29 UTC
+  Actual range      : 2020-01-24T02:00:00+00:00 -> 2026-11-27T21:45:00+00:00
+  Total 15m bars    : 161,095
+  Fetch this run    : 0 window(s), 0 new cached bars, 0 empty, 0 error(s).
+  ⚠️ Data coverage starts 2020-01-24, NOT 2020 — plan limit. (requested 2020-01-01; provider's earliest 15m bar is 2020-01-24T02:00:00+00:00; no bars fabricated, interpolated or padded.)
+  Bars evaluated    : 160,995 (warm-up 100 skipped; 0 evaluation error(s); 83 month(s), resumed from cache).
+  Qualifying signals: 10,351 signal bar(s) (score >= 60.0).
+  Distinct opps     : 2,829 (dedup skipped 7,522).
+  Trades taken      : dynamic 458 / fixed 906 (single-slot skipped 2,370 / 1,923; 1 still open at end of data).
+
+MINIMUM SL BUFFER DIAGNOSTICS
+  Stops widened to 20pt floor : 398 / 458 (86.9%).
+  Final SL distance (points) min / avg / max : 20.05 / 20.62 / 25.05.
+
+HEADLINE - DYNAMIC BUFFERED MODEL (half-spread in entry, no extra cost)
+  Total Trades | Win Rate % | Net PnL ($) | Profit Factor | Max Drawdown ($ / %) | Expectancy ($/trade) | Avg Win / Avg Loss
+          458 |      27.95% |     1,114.74 |          1.16 |   521.87 /   4.97% |                2.43 |    61.87 /     20.62
+  (gross profit $7,919.05 | gross loss $6,804.31 | starting balance $10,000.00 used only for drawdown %)
+
+========================================================================================
+COMPARISON: [Fixed 10/25 Model] vs [Dynamic Buffered Model (Min 20pt SL)]
+========================================================================================
+  Model                                  | Trades | Win Rate |  Net PnL $ | Profit Factor | Max Drawdown $ (%)
+  --------------------------------------------------------------------------------------------------------
+  Fixed 10/25 Model                      |    906 |   28.59% |        5.00 |         1.00 |     440.00 (4.29%)
+  Dynamic Buffered (Min 20pt SL)         |    458 |   27.95% |    1,114.74 |         1.16 |     521.87 (4.97%)
+  Delta (Dynamic - Fixed)                |   -448 |   -0.64% |   +1,109.74 |        +0.16 |     +81.87
+  --------------------------------------------------------------------------------------------------------
+  Break-even win rate: fixed 2.5:1 = 28.57% | dynamic 3.0:1 = 25.00%.
+  NOTE: identical bar data, SMC signals and single-slot sequencing; only SL/TP geometry differs.
+
+STRESS - additional $0.40 round-trip per trade (applied to both models' PnL)
+  Fixed 10/25   : net $-357.40, win rate 28.59%, PF 0.95.
+  Dynamic buffer: net $931.54, win rate 27.95%, PF 1.13.
+
+YEAR-BY-YEAR - DYNAMIC BUFFERED (grouped by signal/decision year)
+  Year | Trades | Wins | Win %   | Net PnL ($) | PF     | Expectancy | Avg Win | Avg Loss
+  ----------------------------------------------------------------------------------------------
+  2020 |     47 |   15 |   31.91% |       274.95 |   1.43 |       5.85 |    61.15 |     20.07
+  2021 |     36 |   10 |   27.78% |        75.20 |   1.14 |       2.09 |    60.15 |     20.24
+  2022 |     41 |   11 |   26.83% |        60.15 |   1.10 |       1.47 |    60.15 |     20.05
+  2023 |     43 |    7 |   16.28% |      -296.32 |   0.59 |      -6.89 |    60.78 |     20.05
+  2024 |     60 |   17 |   28.33% |       155.40 |   1.18 |       2.59 |    60.15 |     20.17
+  2025 |     88 |   28 |   31.82% |       507.01 |   1.41 |       5.76 |    62.13 |     20.54
+  2026 |    143 |   40 |   27.97% |       338.35 |   1.15 |       2.37 |    63.78 |     21.48
+
+VERDICT vs BREAK-EVEN WIN RATE
+  DYNAMIC win rate = 27.95% -> PASS (at/above 25.00% break-even).
+========================================================================================

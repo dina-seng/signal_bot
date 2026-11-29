@@ -79,12 +79,13 @@ def test_15m_signal_uses_only_15m_swing_high(client, test_db_session):
 
     assert res.status_code == 201, res.text
     trade = res.json()
-    assert trade["stop_loss"] == pytest.approx(3600.0)  # NOT 3650 (1H)
+    # 15m swing high is 3600, but the 20-point minimum SL buffer widens the
+    # stop to 3610 from the signal entry (3590). NEVER the 1H level (3650).
+    assert trade["stop_loss"] == pytest.approx(3610.0)
     assert trade["initial_position_size"] == pytest.approx(0.01)
-    # Risk Engine anchors SL/TP to the Signal Engine's entry (3590), not to the
-    # spread-adjusted fill price. The 3R distance is exact from that entry.
-    sl_distance = abs(3590.0 - trade["stop_loss"])
-    assert abs(trade["take_profit_1"] - 3590.0) == pytest.approx(
+    # The 3R target is re-derived from the ACTUAL spread-adjusted fill.
+    sl_distance = abs(trade["entry_price"] - trade["stop_loss"])
+    assert abs(trade["take_profit_1"] - trade["entry_price"]) == pytest.approx(
         sl_distance * 3, abs=1e-5
     )
     assert test_db_session.query(PaperTrade).count() == 1
@@ -112,7 +113,8 @@ def test_wide_15m_structural_stop_is_not_rejected(client, test_db_session):
     assert res.status_code == 201, res.text
     trade = res.json()
     assert trade["initial_position_size"] == pytest.approx(0.01)
-    assert trade["stop_loss"] == pytest.approx(3580.0)  # 15m swing low
+    # 15m swing low 3580 is 10 pts from entry -> widened to the 20-pt floor.
+    assert trade["stop_loss"] == pytest.approx(3570.0)
 
 
 def test_engine_prefers_nearest_swing_and_exact_rr():

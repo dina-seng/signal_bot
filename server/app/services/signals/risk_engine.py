@@ -7,6 +7,8 @@ Strict separation of concerns:
   * The stop uses the nearest confirmed 15m structural swing high/low buffered
     by 0.5*ATR(14), bounded by per-instrument minimum/maximum stop distances.
     When no valid swing exists the configured fixed gap is used (see ``gap``).
+    XAU/USD stops closer than ``MIN_SL_POINTS`` are widened to that floor so
+    spread / minor chop cannot trigger an instant stop-out.
   * TP is placed at exactly ``rr_multiple`` times the final stop distance.
     Raw lots come from the risk budget and are floored to the broker lot step.
 
@@ -30,6 +32,13 @@ from app.services.market_data.symbols import (
 from app.services.structure.swing_detector import SwingDetector
 
 
+# Minimum structural stop distance in PRICE POINTS (not pips) for XAU/USD.
+# A structural stop closer than this is widened to exactly this distance from
+# the entry — it survives normal spread and minor 15m chop instead of being
+# stopped out almost instantly. TP stays at rr_multiple x the final distance.
+MIN_SL_POINTS: float = 20.0
+
+
 @dataclass(frozen=True)
 class RiskLevels:
     """Immutable SL/TP placement produced by the Risk Engine."""
@@ -51,6 +60,9 @@ class RiskLevels:
     risk_amount_usd: float
     min_lot_risk_usd: float
     raw_lot_size: float = 0.0
+    # Set when the structural stop was too close and had to be widened.
+    structural_sl: Optional[float] = None
+    sl_widened: bool = False
 
 
 class RiskEngine:
@@ -136,8 +148,44 @@ class RiskEngine:
         except UnknownSymbolError:
             canonical = str(symbol or "").upper()
         if canonical == "XAU/USD":
-            return 4.0, 25.0
+            return MIN_SL_POINTS, 25.0
         return 15.0 * pip_size, 100.0 * pip_size
+
+    @staticmethod
+    def apply_min_sl_buffer(
+        direction: Any,
+        entry_price: float,
+        stop_loss: float,
+        symbol: str = "XAU/USD",
+    ) -> tuple[float, float, bool]:
+        """Widen a too-close XAU/USD stop to exactly ``MIN_SL_POINTS`` away.
+
+        Single source of truth for the "tight stop" fix: used by
+        ``resolve_levels`` and by execution so no path can persist a 1-point
+        suicide stop. Returns ``(final_sl, final_distance, was_widened)``.
+        Instruments whose floor is not the point-based XAU floor are returned
+        unchanged.
+        """
+        min_dist, _ = RiskEngine._sl_distance_bounds(symbol)
+        if min_dist != MIN_SL_POINTS:
+            return round(float(stop_loss), 5), abs(float(entry_price) - float(stop_loss)), False
+
+        side = RiskEngine._direction_value(direction)
+        entry = round(float(entry_price), 5)
+        original_sl = float(stop_loss)
+        distance = abs(entry - original_sl)
+        if distance >= MIN_SL_POINTS:
+            return round(original_sl, 5), round(distance, 5), False
+
+        sl = round(
+            entry - MIN_SL_POINTS if side == "BUY" else entry + MIN_SL_POINTS, 5
+        )
+        logger.warning(
+            f"SL widened to minimum buffer of {MIN_SL_POINTS:g} points: "
+            f"{symbol} {side} structural SL {original_sl:.5f} was "
+            f"{distance:.2f} points from entry {entry:.5f}."
+        )
+        return sl, MIN_SL_POINTS, True
 
     def calculate_trade_risk(
         self,
@@ -338,10 +386,15 @@ class RiskEngine:
             if structural_sl is None:
                 source = f"{tf}_fixed_gap_{self.gap:g}"
 
-        # Apply the minimum stop floor and the maximum stop cap in price units.
-        stop_loss = float(candidate_sl)
-        sl_distance = abs(entry - stop_loss)
-        if sl_distance < min_dist:
+        # Apply the minimum SL buffer (Option A: widen, never reject) plus the
+        # per-instrument floor / maximum cap in price units.
+        raw_structural_sl = float(candidate_sl)
+        stop_loss, sl_distance, widened = self.apply_min_sl_buffer(
+            side, entry, candidate_sl, symbol=symbol
+        )
+        if widened:
+            source += "_min_floor"
+        elif sl_distance < min_dist:
             stop_loss = round(entry - min_dist if side == "BUY" else entry + min_dist, 5)
             sl_distance = round(min_dist, 5)
             source += "_min_floor"
@@ -392,4 +445,6 @@ class RiskEngine:
             risk_amount_usd=budget,
             min_lot_risk_usd=min_lot_risk,
             raw_lot_size=raw_lots,
+            structural_sl=round(raw_structural_sl, 5),
+            sl_widened=widened,
         )

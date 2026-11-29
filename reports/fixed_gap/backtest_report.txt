@@ -1,0 +1,53 @@
+========================================================================================
+FIXED-GAP BACKTEST - EXACT LIVE EXECUTION MIRROR (Month 1 paper account)
+========================================================================================
+EXECUTION MODEL (imported from the live code, not re-implemented)
+  Signal  : REAL SMCStrategy.analyze on each closed 15m bar; BUY/SELL only, score >= 60.0 (DEFAULT_MIN_SCORE).
+  Entry   : signal 15m CLOSE +/- half-spread (0.5 x pip_size = 0.05) -> round(..., 5), same as order_executor.execute_order.
+  SL / TP : FIXED gaps FROM FILL via live fixed_gap_levels(): BUY SL=1990.00 (entry-10.00) TP=2025.00 (entry+25.00); SELL mirrored.
+            SL gap $10.00, TP gap $25.00 -> R-multiple 2.50:1. NO ATR / structural stops / risk%.
+  Lot     : FIXED 0.01 x contract 100 -> $1.00 per 1.00 price point => risk $10.00, reward $25.00.
+  Resolve : SUBSEQUENT bars' High/Low; BUY SL if Low<=SL / TP if High>=TP; SELL mirrored.
+            BOTH hit in one candle -> SL priority (conservative, matches live).
+  Slots   : ONE open trade at a time; overlapping signals skipped and counted.
+  Dedup   : opportunity_key = XAU/USD_1h_<DIR>_<last closed 1h bar ts> (smc_baseline_v2 convention).
+  Costs   : half-spread embedded in entry; NO extra slippage/commission (backtest == live).
+            NOTE: SL/TP are fixed from the FILL, so the half-spread shifts nominal
+            entry but does not change realised $ PnL: exactly +$25 / -$10 per trade.
+
+COVERAGE / HONESTY GUARD
+  Requested range   : 2020-01-01 -> 2026-11-29 UTC
+  Actual range      : 2020-01-24T02:00:00+00:00 -> 2026-11-27T21:45:00+00:00
+  Total 15m bars    : 161,095
+  Fetch this run    : 57 window(s), 174,581 new cached bars, 0 empty, 0 error(s).
+  ⚠️ Data coverage starts 2020-01-24, NOT 2020 — plan limit. (requested 2020-01-01; provider's earliest 15m bar is 2020-01-24T02:00:00+00:00; no bars fabricated, interpolated or padded.)
+  Bars evaluated    : 160,995 (warm-up 100 skipped; 0 evaluation error(s); 83 month(s), computed fresh).
+  Qualifying signals: 10,351 signal bar(s) (score >= 60.0).
+  Distinct opps     : 2,829 (dedup skipped 7,522).
+  Trades taken      : 906 (single-slot skipped 1,923; 0 still open at end of data, excluded from realised PnL).
+
+HEADLINE - LIVE-MIRRORED COSTS (half-spread in entry, no extra cost)
+  Total Trades | Win Rate % | Net PnL ($) | Profit Factor | Max Drawdown ($ / %) | Expectancy ($/trade) | Avg Win / Avg Loss
+          906 |      28.59% |         5.00 |          1.00 |   440.00 /   4.29% |                0.01 |    25.00 /     10.00
+  (gross profit $6,475.00 | gross loss $6,470.00 | starting balance $10,000.00 used only for drawdown %)
+
+STRESS - additional $0.40 round-trip per trade (win $24.60 / loss $10.40)
+  Total Trades | Win Rate % | Net PnL ($) | Profit Factor | Max Drawdown ($ / %) | Expectancy ($/trade) | Avg Win / Avg Loss
+          906 |      28.59% |      -357.40 |          0.95 |   664.80 /   6.56% |               -0.39 |    24.60 /     10.40
+
+YEAR-BY-YEAR (live-mirrored costs; grouped by signal/decision year)
+  Year | Trades | Wins | Win %   | Net PnL ($) | PF     | Expectancy | Avg Win | Avg Loss
+  ----------------------------------------------------------------------------------------------
+  2020 |    101 |   32 |   31.68% |       110.00 |   1.16 |       1.09 |    25.00 |     10.00
+  2021 |    102 |   28 |   27.45% |       -40.00 |   0.95 |      -0.39 |    25.00 |     10.00
+  2022 |     92 |   27 |   29.35% |        25.00 |   1.04 |       0.27 |    25.00 |     10.00
+  2023 |    103 |   28 |   27.18% |       -50.00 |   0.93 |      -0.49 |    25.00 |     10.00
+  2024 |    134 |   37 |   27.61% |       -45.00 |   0.95 |      -0.34 |    25.00 |     10.00
+  2025 |    152 |   49 |   32.24% |       195.00 |   1.19 |       1.28 |    25.00 |     10.00
+  2026 |    222 |   58 |   26.13% |      -190.00 |   0.88 |      -0.86 |    25.00 |     10.00
+
+VERDICT vs BREAK-EVEN WIN RATE
+  Break-even win rate for 2.5:1 ($25 win / $10 loss) = 28.57%
+  LIVE-MIRROR win rate = 28.59%  ->  PASS (at/above 28.57% break-even).
+  STRESS     win rate = 28.59%  ->  FAIL (break-even with $0.40 cost = 29.71%).
+========================================================================================

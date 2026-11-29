@@ -311,10 +311,10 @@ def test_small_stop_is_accepted_with_risk_compliant_lot(test_db_session):
     assert actual_risk <= 214.20 * 0.005 + 0.02
 
 
-def test_option_c_affordable_stop_accepted_at_min_lot(test_db_session, monkeypatch):
-    """5% risk on $214.20 funds a 9-point stop at 0.01 lot, within budget."""
+def test_option_c_tight_stop_is_widened_to_min_buffer(test_db_session, monkeypatch):
+    """A 9-point stop is widened to the 20-point floor; the buffer wins over budget."""
     from app.core.config import settings
-    from app.services.paper_trading.order_executor import InsufficientRiskBudgetError
+    from app.services.signals.risk_engine import MIN_SL_POINTS
 
     monkeypatch.setattr(settings, "MAX_RISK_PERCENT", 5.0)
     _small_account(test_db_session, 214.20)
@@ -328,11 +328,11 @@ def test_option_c_affordable_stop_accepted_at_min_lot(test_db_session, monkeypat
         test_db_session, order, current_market_price=3592.79
     )
 
-    budget = 214.20 * 0.05
     realized_risk = abs(trade.entry_price - trade.stop_loss) * 100.0 * trade.initial_position_size
     assert trade.status == "OPEN"
     assert trade.initial_position_size == 0.01
-    assert realized_risk <= budget
+    assert abs(trade.entry_price - trade.stop_loss) >= MIN_SL_POINTS
+    assert realized_risk >= MIN_SL_POINTS  # fixed lot: the buffer is not budget-gated
 
 
 def test_option_c_wide_stop_accepted_with_fixed_profile_lot(test_db_session, monkeypatch):

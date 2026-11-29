@@ -100,9 +100,13 @@ def test_auto_execution_creates_trade_and_notifies_telegram(test_db_session):
         for p in PaperTradingService().get_positions(test_db_session, status="OPEN")
     )
     assert trade.initial_position_size == pytest.approx(0.01)
-    # Risk Engine anchors levels to the Signal Engine entry (3590), not the fill.
-    sl_distance = abs(3590.0 - trade.stop_loss)
-    assert abs(trade.take_profit_1 - 3590.0) == pytest.approx(sl_distance * 3, abs=1e-5)
+    # Risk Engine applies the 20pt buffer to the structural SL; execution
+    # re-derives the exact 1:3 target from the ACTUAL spread-adjusted fill.
+    sl_distance = abs(trade.entry_price - trade.stop_loss)
+    assert sl_distance >= 20.0
+    assert abs(trade.take_profit_1 - trade.entry_price) == pytest.approx(
+        sl_distance * 3, abs=1e-5
+    )
     assert len(tg.sent_messages) >= 1
     assert "AUTO-EXECUTED: SELL XAU/USD" in tg.sent_messages[-1]["text"]
     assert "Lot: 0.01" in tg.sent_messages[-1]["text"]
@@ -149,17 +153,21 @@ def test_auto_execution_respects_position_cap(test_db_session, monkeypatch, capl
     assert test_db_session.query(PaperTrade).count() == 1
 
 
-def test_auto_execution_skips_wide_15m_stop(test_db_session, monkeypatch):
-    monkeypatch.setattr(settings, "AUTO_EXEC_MAX_SL_POINTS", 5.0)
+def test_auto_execution_widens_tight_15m_stop_to_min_buffer(test_db_session, caplog):
     _seed_15m_sell_setup(test_db_session)
     db_signal = _persist_signal(test_db_session, fp="auto_fp_wide")
     scanner = _scanner(test_db_session)
 
-    trade = asyncio.run(scanner._auto_execute_signal(
-        test_db_session, _signal_response(db_signal), False
-    ))
-    assert trade is None
-    assert test_db_session.query(PaperTrade).count() == 0
+    with caplog.at_level("WARNING"):
+        trade = asyncio.run(scanner._auto_execute_signal(
+            test_db_session, _signal_response(db_signal), False
+        ))
+    # The old SL-distance cap used to reject buffered stops; fixed 0.01 lot
+    # means they are always executable, and a tight stop is widened to 20 pts.
+    assert trade is not None
+    assert abs(trade.entry_price - trade.stop_loss) >= 20.0
+    assert "SL widened to minimum buffer of 20 points" in caplog.text
+    assert test_db_session.query(PaperTrade).count() == 1
 
 
 def test_auto_execution_is_idempotent(test_db_session):

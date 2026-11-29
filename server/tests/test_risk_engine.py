@@ -51,18 +51,23 @@ def test_sell_sl_is_nearest_15m_swing_high_and_tp_is_exactly_3r():
     assert "15m_swing_high" in levels.source
 
 
-def test_missing_swing_uses_fixed_10_price_unit_gap_not_atr():
-    for direction, expected_sl in (
-        (SignalDirection.BUY, ENTRY - 10.0),
-        (SignalDirection.SELL, ENTRY + 10.0),
-    ):
+def test_missing_swing_gap_is_widened_to_min_sl_buffer():
+    from app.services.signals.risk_engine import MIN_SL_POINTS
+
+    for direction, sign in ((SignalDirection.BUY, -1.0), (SignalDirection.SELL, 1.0)):
         levels = RiskEngine().resolve_levels(
             symbol="XAU/USD", direction=direction, entry_price=ENTRY,
             timeframe="15m", candles=[], swings=[],
         )
-        assert levels.stop_loss == pytest.approx(expected_sl)
-        assert levels.take_profit_1 == pytest.approx(ENTRY + (3 * 10.0 if direction == SignalDirection.BUY else -3 * 10.0))
+        # The configured 10-point gap is inside the 20-point floor -> widened.
+        assert levels.stop_loss == pytest.approx(ENTRY + sign * MIN_SL_POINTS)
+        assert levels.sl_distance == pytest.approx(MIN_SL_POINTS)
+        assert levels.sl_widened is True
+        assert levels.take_profit_1 == pytest.approx(
+            ENTRY - sign * 3 * MIN_SL_POINTS
+        )
         assert "fixed_gap" in levels.source
+        assert "min_floor" in levels.source
 
 
 def test_risk_engine_never_changes_entry_or_accepts_atr():

@@ -38,6 +38,8 @@ def _swing(swing_type, price):
 
 
 def test_resolve_levels_atr_buffer_min_floor_and_max_cap():
+    from app.services.signals.risk_engine import MIN_SL_POINTS
+
     engine = RiskEngine()
 
     buffered = engine.resolve_levels(
@@ -49,9 +51,11 @@ def test_resolve_levels_atr_buffer_min_floor_and_max_cap():
         balance=10000.0,
         risk_percent=1.0,
     )
-    # ATR(14)=4.0 -> stop sits 0.5*ATR (2.0) beyond the swing low.
-    assert buffered.stop_loss == pytest.approx(1988.0)
-    assert buffered.sl_distance == pytest.approx(12.0)
+    # ATR(14)=4.0 -> raw stop 1988 (12 pts) is inside the 20-pt buffer -> widened.
+    assert buffered.stop_loss == pytest.approx(2000.0 - MIN_SL_POINTS)
+    assert buffered.sl_distance == pytest.approx(MIN_SL_POINTS)
+    assert buffered.sl_widened is True
+    assert buffered.structural_sl == pytest.approx(1988.0)
 
     floored = engine.resolve_levels(
         symbol="XAU/USD",
@@ -62,8 +66,9 @@ def test_resolve_levels_atr_buffer_min_floor_and_max_cap():
         balance=10000.0,
         risk_percent=1.0,
     )
-    assert floored.sl_distance == pytest.approx(4.0)
-    assert floored.stop_loss == pytest.approx(1996.0)
+    assert floored.sl_distance == pytest.approx(MIN_SL_POINTS)
+    assert floored.stop_loss == pytest.approx(2000.0 - MIN_SL_POINTS)
+    assert floored.sl_widened is True
 
     capped = engine.resolve_levels(
         symbol="XAU/USD",

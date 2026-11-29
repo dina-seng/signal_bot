@@ -240,7 +240,8 @@ class AutomatedMarketScanner:
           1. Strict 15m timeframe lock.
           2. One trade per signal (idempotency across repeated scan cycles).
           3. Global open-position cap.
-          4. 15m structural SL must be within AUTO_EXEC_MAX_SL_POINTS.
+          4. Fixed 0.01 lot => SL distance never breaches a risk budget, so the
+             buffered 15m structural stop is always eligible for execution.
         Execution reuses the same fixed-lot / structural-SL / 1:3 TP path as manual
         execution. Returns the created trade, or None when skipped/rejected.
         """
@@ -306,8 +307,11 @@ class AutomatedMarketScanner:
         live_price = self.paper_service.order_executor.get_latest_market_price(
             db, db_signal.symbol
         )
-        # Fixed-Gap model: the executor always uses a 10-point stop (below the
-        # AUTO_EXEC_MAX_SL_POINTS cap), so no dynamic SL calculation is needed.
+        # Dynamic SMC model: the executor re-derives the 15m structural SL and
+        # applies the MIN_SL_POINTS buffer. No SL-distance cap here — position
+        # size is a fixed 0.01 lot, so a 20-25 point stop cannot breach a
+        # risk budget (the old AUTO_EXEC_MAX_SL_POINTS gate would reject every
+        # buffered stop and silently disable auto-execution).
 
         rejection_reason: Optional[str] = None
         try:
