@@ -89,8 +89,14 @@ class AutomatedMarketScanner:
             finally:
                 db.rollback()
 
-    def has_active_position(self, db: Session, symbol: str) -> bool:
-        """Check if an active or pending paper trade exists in the database for the given symbol."""
+    def has_active_position(
+        self, db: Session, symbol: str, account_id: Optional[int] = None
+    ) -> bool:
+        """Check for an active/pending paper trade on ``symbol``.
+
+        When ``account_id`` is supplied the lookup is scoped to that strategy
+        account; otherwise the legacy desk-wide behaviour is preserved.
+        """
         stmt = (
             select(PaperTrade.id)
             .where(
@@ -99,13 +105,24 @@ class AutomatedMarketScanner:
             )
             .limit(1)
         )
+        if account_id is not None:
+            stmt = stmt.where(PaperTrade.account_id == account_id)
         return db.scalars(stmt).first() is not None
 
-    def open_position_count(self, db: Session) -> int:
-        """Count all open/pending paper positions across symbols (global cap gate)."""
+    def open_position_count(
+        self, db: Session, account_id: Optional[int] = None
+    ) -> int:
+        """Count open/pending positions for one strategy account, or desk-wide.
+
+        The auto-execution gate passes the routed ``account_id`` so SMC and
+        SMC_PRO each get their own single-slot cap. Callers that omit it keep
+        the historical global count.
+        """
         stmt = select(PaperTrade.id).where(
             PaperTrade.status.in_(["OPEN", "PARTIALLY_CLOSED", "PENDING"])
         )
+        if account_id is not None:
+            stmt = stmt.where(PaperTrade.account_id == account_id)
         return len(db.scalars(stmt).all())
 
     def has_trade_for_signal(self, db: Session, signal_id: Optional[int]) -> bool:
@@ -239,7 +256,7 @@ class AutomatedMarketScanner:
         Safety gates (all applied before any DB write):
           1. Strict 15m timeframe lock.
           2. One trade per signal (idempotency across repeated scan cycles).
-          3. Global open-position cap.
+          3. Open-position cap on the strategy's routed account.
           4. Fixed 0.01 lot => SL distance never breaches a risk budget, so the
              buffered 15m structural stop is always eligible for execution.
         Execution reuses the same fixed-lot / structural-SL / 1:3 TP path as manual
@@ -269,7 +286,13 @@ class AutomatedMarketScanner:
             skip_signal_from_response(db, sig, "trade already exists")
             return None
 
-        if self.open_position_count(db) >= settings.MAX_OPEN_POSITIONS:
+        # Route the signal to its strategy account BEFORE the slot gate:
+        # SMC_PRO -> "smc_pro_paper", every other strategy -> primary account.
+        account_id = self.paper_service.account_manager.resolve_account_for_strategy(
+            db, getattr(sig, "strategy_name", None)
+        ).id
+
+        if self.open_position_count(db, account_id=account_id) >= settings.MAX_OPEN_POSITIONS:
             logger.warning("Auto-execution skipped: Position cap reached.")
             skip_signal_from_response(db, sig, "single-slot position cap")
             return None
@@ -299,7 +322,7 @@ class AutomatedMarketScanner:
             logger.info(f"Auto-execution skipped: path-blocked setup for {sig.symbol}.")
             skip_signal_from_response(db, sig, "path block rejection")
             return None
-        if signal_lifecycle.has_recent_sl_hit(db, sig.symbol):
+        if signal_lifecycle.has_recent_sl_hit(db, sig.symbol, account_id=account_id):
             logger.info(f"Auto-execution skipped: post-SL cooldown for {sig.symbol}.")
             skip_signal_from_response(db, sig, "post-SL cooldown")
             return None
@@ -321,6 +344,7 @@ class AutomatedMarketScanner:
                     signal_id=db_signal.id,
                     symbol=sig.symbol,
                     timeframe="15m",
+                    account_id=account_id,
                     risk_percent=settings.MAX_RISK_PERCENT,
                 ),
             )

@@ -111,7 +111,7 @@ def _build_mock_structure(
 
 
 class TestStrategyArchitecture:
-    """Verify Strategy A registration and execution within StrategyManager."""
+    """Verify SMC Sniper is the sole registered strategy and runs correctly."""
 
     def test_strategy_names_are_standardized(self):
         strat_a = SMCStrategy()
@@ -121,6 +121,9 @@ class TestStrategyArchitecture:
         manager = StrategyManager()
         names = [s.name for s in manager.strategies]
         assert "Strategy A (SMC Sniper)" in names
+        # SMC_PRO (Pine mirror) is intentionally NOT registered: the tradeable
+        # variant was rejected on risk grounds and the mirror is research-only.
+        assert "SMC_PRO" not in names
         assert len(names) == 1
 
     def test_strategy_manager_runs_registered_strategy(self):
@@ -143,6 +146,7 @@ class TestStrategyArchitecture:
         assert len(results) == 1
         strat_names = [r.strategy_name for r in results]
         assert "Strategy A (SMC Sniper)" in strat_names
+        assert "SMC_PRO" not in strat_names
 
 
     def test_telegram_formatter_multi_strategy_confluence_and_conflict(self):

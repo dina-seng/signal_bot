@@ -1,7 +1,7 @@
 """Application configuration management using Pydantic Settings."""
 
 import logging
-from typing import Annotated, List, Optional
+from typing import Annotated, Dict, List, Optional
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 import json
@@ -74,7 +74,15 @@ class Settings(BaseSettings):
     MAX_OPEN_POSITIONS: int = Field(
         default=1,
         ge=1,
-        description="Single-slot desk: global cap on simultaneously open paper positions",
+        description="Single-slot cap per strategy account on open paper positions",
+    )
+    STRATEGY_ACCOUNT_IDS: Dict[str, int] = Field(
+        default_factory=lambda: {"SMC": 1, "SMC_PRO": 2},
+        description=(
+            "Explicit strategy -> virtual account id routing. SMC uses the primary "
+            "account, SMC_PRO uses the dedicated smc_pro_paper account. Accounts "
+            "must be created explicitly (migration/seed); no auto-funding."
+        ),
     )
     AUTO_EXEC_MAX_SL_POINTS: float = Field(
         default=15.0,

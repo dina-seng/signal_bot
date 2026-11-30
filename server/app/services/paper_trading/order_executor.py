@@ -429,31 +429,37 @@ class PaperOrderExecutor:
                 logger.warning(msg)
                 raise ValueError(msg)
 
-    @staticmethod
-    def _assert_execution_slot_available(db: Session, symbol: str) -> None:
-        """Single-slot gate: never stack a second open position on a symbol."""
+    def _assert_execution_slot_available(
+        self, db: Session, symbol: str, account_id: Optional[int] = None
+    ) -> None:
+        """Per-account single-slot gate.
+
+        Each strategy is routed to its own virtual account (SMC -> primary,
+        SMC_PRO -> ``smc_pro_paper``), so scoping the slot by ``account_id``
+        scopes it per strategy while preserving the legacy single-account
+        behaviour when no account is supplied.
+        """
+        stmt = select(PaperTrade.id).where(
+            PaperTrade.status.in_(["OPEN", "PARTIALLY_CLOSED"])
+        )
+        if account_id is not None:
+            stmt = stmt.where(PaperTrade.account_id == account_id)
+        scope = f"account #{account_id}" if account_id is not None else "desk"
+
         same_symbol = db.scalars(
-            select(PaperTrade.id).where(
-                PaperTrade.symbol == symbol,
-                PaperTrade.status.in_(["OPEN", "PARTIALLY_CLOSED"]),
-            )
+            stmt.where(PaperTrade.symbol == symbol).limit(1)
         ).first()
         if same_symbol is not None:
             raise ValueError(
-                f"Position slot unavailable: {symbol} already has an open paper trade."
+                f"Position slot unavailable: {symbol} already has an open paper trade "
+                f"on {scope}."
             )
 
-        active_count = len(
-            db.scalars(
-                select(PaperTrade.id).where(
-                    PaperTrade.status.in_(["OPEN", "PARTIALLY_CLOSED"])
-                )
-            ).all()
-        )
+        active_count = len(db.scalars(stmt).all())
         if active_count >= settings.MAX_OPEN_POSITIONS:
             raise ValueError(
                 f"Position slot unavailable: {active_count} open position(s) already active "
-                f"(cap={settings.MAX_OPEN_POSITIONS})."
+                f"on {scope} (cap={settings.MAX_OPEN_POSITIONS})."
             )
 
     def execute_order(
@@ -463,13 +469,24 @@ class PaperOrderExecutor:
         current_market_price: Optional[float] = None,
     ) -> PaperTrade:
         """Execute a MARKET, LIMIT, or STOP paper order."""
-        # 0. Concurrency + consumed-setup locks BEFORE any DB write or pricing.
-        self._assert_execution_slot_available(db, order.symbol)
-
+        # 0. Resolve the strategy's account, then apply the concurrency locks
+        #    BEFORE any trade write or pricing. Account routing is what gives
+        #    SMC and SMC_PRO independent single-position slots.
         signal = db.get(Signal, order.signal_id) if order.signal_id else None
+        if order.account_id:
+            account = db.get(VirtualAccount, order.account_id)
+            if not account or not account.is_active:
+                raise ValueError(f"Active Virtual Account #{order.account_id} not found.")
+        else:
+            account = self.account_manager.resolve_account_for_strategy(
+                db, getattr(signal, "strategy_name", None)
+            )
+        if account is None:
+            raise ValueError("Could not resolve an active paper account for this order.")
+        self._assert_execution_slot_available(db, order.symbol, account_id=account.id)
 
         # Post-SL cooldown: no immediate re-entry on the same symbol.
-        if signal_lifecycle.has_recent_sl_hit(db, order.symbol):
+        if signal_lifecycle.has_recent_sl_hit(db, order.symbol, account_id=account.id):
             signal_lifecycle.skip_signal(db, signal, "post-SL cooldown")
             raise ValueError(
                 f"Post-SL cooldown active for {order.symbol}; order aborted."
@@ -493,13 +510,7 @@ class PaperOrderExecutor:
                     f"({signal.direction}) was already executed; order aborted."
                 )
 
-        # 1. Resolve Virtual Account
-        if order.account_id:
-            account = db.get(VirtualAccount, order.account_id)
-            if not account or not account.is_active:
-                raise ValueError(f"Active Virtual Account #{order.account_id} not found.")
-        else:
-            account = self.account_manager.get_or_create_default_account(db)
+        # 1. Account resolved above (before the slot gate).
 
         # 2. Resolve Market Price
         mkt_price = current_market_price or self.get_latest_market_price(db, order.symbol)

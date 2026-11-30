@@ -5,6 +5,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.logging import logger
 from app.models.paper import VirtualAccount, PaperTrade, AccountTransaction
 from app.schemas.paper_trading import VirtualAccountCreate, VirtualAccountResponse
@@ -13,6 +14,10 @@ from app.services.signals import RiskEngine
 
 class VirtualAccountManager:
     """Manages virtual trading accounts, margin checks, balance, equity, and transactions."""
+
+    # Dedicated account for the SMC Pro v2.5 engine. Keeping its slot on a
+    # separate account is what lets SMC and SMC_PRO each hold one position.
+    SMC_PRO_ACCOUNT_NAME = "smc_pro_paper"
 
     # Columns that exist on every deployment, including databases that never
     # received the Milestone 2 user_id migration. Used only as a last-resort
@@ -154,6 +159,67 @@ class VirtualAccountManager:
     def get_active_account(self, db: Session) -> Optional[VirtualAccount]:
         """Return the active paper account, or None. Never creates one implicitly."""
         return self._find_active_account(db)
+
+    def get_named_account(self, db: Session, name: str) -> VirtualAccount:
+        """Look up a strategy account by name. Never creates or funds one."""
+        account = db.scalars(
+            select(VirtualAccount)
+            .where(VirtualAccount.name == name)
+            .order_by(VirtualAccount.id.asc())
+        ).first()
+        if account is None:
+            raise ValueError(
+                f"Virtual account '{name}' is not configured. Create and fund it "
+                "explicitly (migration or seed script) before routing strategy capital."
+            )
+        return account
+
+    def get_or_create_named_account(
+        self, db: Session, name: str, initial_balance: Optional[float] = None
+    ) -> VirtualAccount:
+        """Backwards-compatible alias with auto-creation DISABLED.
+
+        ``initial_balance`` is ignored: balances must never be copied or
+        created implicitly. Use ``create_account`` explicitly instead.
+        """
+        return self.get_named_account(db, name)
+
+    def resolve_account_for_strategy(
+        self, db: Session, strategy_name: Optional[str] = None
+    ) -> VirtualAccount:
+        """Route a signal using explicit ``settings.STRATEGY_ACCOUNT_IDS``.
+
+        Mapping wins when the mapped account exists and is active. Otherwise
+        SMC_PRO falls back to a name lookup on ``smc_pro_paper`` and other
+        strategies fall back to the legacy primary account. No account is
+        auto-created or funded here.
+        """
+        from app.services.signals.lifecycle import (
+            DEFAULT_STRATEGY_NAME,
+            SMC_PRO_STRATEGY_NAME,
+            normalize_strategy_name,
+        )
+
+        strategy = normalize_strategy_name(strategy_name)
+        mapped_id = settings.STRATEGY_ACCOUNT_IDS.get(strategy)
+        if mapped_id is not None:
+            mapped = db.get(VirtualAccount, mapped_id)
+            if mapped is not None and mapped.is_active:
+                return mapped
+            logger.warning(
+                "Configured account id %s for strategy %s is missing/inactive; "
+                "falling back by name.",
+                mapped_id,
+                strategy,
+            )
+
+        if strategy == SMC_PRO_STRATEGY_NAME:
+            return self.get_named_account(db, self.SMC_PRO_ACCOUNT_NAME)
+        if strategy == DEFAULT_STRATEGY_NAME:
+            primary = self.get_active_account(db)
+            if primary is not None:
+                return primary
+        return self.get_or_create_default_account(db)
 
     def create_account(self, db: Session, request: VirtualAccountCreate) -> VirtualAccount:
         """Create a new virtual account."""

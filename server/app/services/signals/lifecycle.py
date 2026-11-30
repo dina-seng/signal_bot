@@ -21,8 +21,33 @@ from app.models.signal import Signal
 from app.schemas.signal import MarketScanResponse, SignalStatus
 from app.services.market_data.freshness import ensure_utc_datetime
 
-# (symbol, timeframe, candle timestamp in whole UTC seconds, direction)
-SetupKey = Tuple[str, str, int, str]
+DEFAULT_STRATEGY_NAME = "SMC"
+SMC_PRO_STRATEGY_NAME = "SMC_PRO"
+
+# Legacy labels used by the single-strategy engine. Folding them into "SMC"
+# keeps pre-multi-strategy history live instead of orphaning it.
+LEGACY_SMC_LABELS = {
+    "SMC",
+    "SMC CONFLUENCE",
+    "STRATEGY A (SMC SNIPER)",
+}
+
+# (symbol, timeframe, candle timestamp in whole UTC seconds, direction, strategy)
+SetupKey = Tuple[str, str, int, str, str]
+
+
+def normalize_strategy_name(value: object) -> str:
+    """Canonical strategy namespace for lifecycle keys.
+
+    Missing/empty values default to ``SMC`` so legacy signals and registry
+    rows (which predate the column entirely) share one namespace. Unknown
+    names are upper-cased, making the key stable across casing differences.
+    """
+    raw = getattr(value, "value", value)
+    name = str(raw or "").strip().upper()
+    if not name or name in LEGACY_SMC_LABELS:
+        return DEFAULT_STRATEGY_NAME
+    return name
 
 # Statuses that must never be emitted as a fresh active signal.
 CONSUMED_STATUSES = {
@@ -42,6 +67,7 @@ def setup_key(
     timeframe: object,
     timestamp: object,
     direction: object,
+    strategy_name: object = None,
 ) -> Optional[SetupKey]:
     candle_time = ensure_utc_datetime(timestamp)
     if candle_time is None:
@@ -52,6 +78,7 @@ def setup_key(
         str(timeframe or "").strip().lower(),
         int(candle_time.timestamp()),
         str(raw_direction or "").strip().upper(),
+        normalize_strategy_name(strategy_name),
     )
 
 
@@ -61,11 +88,18 @@ def setup_key_of(obj: object) -> Optional[SetupKey]:
         getattr(obj, "timeframe", None),
         getattr(obj, "timestamp", None),
         getattr(obj, "direction", None),
+        getattr(obj, "strategy_name", None),
     )
 
 
 def registry_key_of(row: ExecutedSetup) -> Optional[SetupKey]:
-    return setup_key(row.symbol, row.timeframe, row.candle_timestamp, row.direction)
+    return setup_key(
+        row.symbol,
+        row.timeframe,
+        row.candle_timestamp,
+        row.direction,
+        getattr(row, "strategy_name", None),
+    )
 
 
 def find_executed_setup(db: Session, key: Optional[SetupKey]) -> Optional[ExecutedSetup]:
@@ -76,6 +110,7 @@ def find_executed_setup(db: Session, key: Optional[SetupKey]) -> Optional[Execut
             ExecutedSetup.symbol == key[0],
             ExecutedSetup.timeframe == key[1],
             ExecutedSetup.direction == key[3],
+            ExecutedSetup.strategy_name == key[4],
         )
     ).all()
     for row in rows:
@@ -110,6 +145,7 @@ def register_executed_setup(
         timeframe=key[1],
         candle_timestamp=ensure_utc_datetime(getattr(signal, "timestamp", None)),
         direction=key[3],
+        strategy_name=key[4],
         signal_id=getattr(signal, "id", None),
         trade_id=trade_id,
         status=SignalStatus.EXECUTED.value,
@@ -191,23 +227,32 @@ def skip_signal_from_response(db: Session, sig: object, reason: str) -> None:
 
 
 def has_recent_sl_hit(
-    db: Session, symbol: str, now: Optional[datetime] = None
+    db: Session,
+    symbol: str,
+    now: Optional[datetime] = None,
+    account_id: Optional[int] = None,
 ) -> bool:
-    """True when this symbol had an SL_HIT inside the post-SL cooldown window."""
+    """True when this symbol had an SL_HIT inside the cooldown window.
+
+    Scoped by ``account_id`` when supplied. Each strategy trades on its own
+    account (SMC primary, SMC_PRO ``smc_pro_paper``), so an SMC stop-out must
+    not block a fresh SMC_PRO setup on the same symbol. Omitting ``account_id``
+    preserves the legacy desk-wide query.
+    """
     minutes = int(getattr(settings, "POST_SL_COOLDOWN_MINUTES", 0))
     if minutes <= 0:
         return False
     reference = now or datetime.now(timezone.utc)
     cutoff = reference - timedelta(minutes=minutes)
+    stmt = select(PaperTrade).where(
+        PaperTrade.symbol == symbol,
+        PaperTrade.exit_reason == "SL_HIT",
+        PaperTrade.closed_at.is_not(None),
+    )
+    if account_id is not None:
+        stmt = stmt.where(PaperTrade.account_id == account_id)
     trade = db.scalars(
-        select(PaperTrade)
-        .where(
-            PaperTrade.symbol == symbol,
-            PaperTrade.exit_reason == "SL_HIT",
-            PaperTrade.closed_at.is_not(None),
-        )
-        .order_by(desc(PaperTrade.closed_at))
-        .limit(1)
+        stmt.order_by(desc(PaperTrade.closed_at)).limit(1)
     ).first()
     if trade is None:
         return False
