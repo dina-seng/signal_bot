@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 from zoneinfo import ZoneInfo
 
+from app.core.config import settings
 from app.core.logging import logger
 from app.services.market_data.freshness import ensure_utc_datetime, get_timeframe_delta
 from app.schemas.indicators import IndicatorAnalysisResponse
@@ -55,12 +56,16 @@ class SMCStrategy(BaseStrategy):
         min_score_threshold: Optional[float] = None,
         session_filter_enabled: bool = False,
         primary_timeframe: str = "1h",
+        allow_short: Optional[bool] = None,
     ) -> None:
         self._min_score_threshold = (
             min_score_threshold if min_score_threshold is not None else DEFAULT_MIN_SCORE
         )
         self.session_filter_enabled = session_filter_enabled
         self.primary_timeframe = primary_timeframe
+        self.allow_short: bool = (
+            bool(allow_short) if allow_short is not None else bool(settings.SMC_ALLOW_SHORT)
+        )
         self.structure_evaluator = StructureConsensusEvaluator()
         self.liquidity_evaluator = LiquiditySMCConsensusEvaluator()
         self.price_action_evaluator = PriceActionConsensusEvaluator()
@@ -207,6 +212,13 @@ class SMCStrategy(BaseStrategy):
         # A score alone is not a setup: the PA and confluence floors must also
         # pass (is_qualified), otherwise a floor-violating signal could be
         # accepted solely on structure + liquidity strength (N-03).
+        effective_allow_short = (
+            bool(kwargs["allow_short"])
+            if kwargs.get("allow_short") is not None
+            else self.allow_short
+        )
+        short_suppressed = False
+
         if (
             final_buy_score >= final_sell_score
             and final_buy_score >= self._min_score_threshold
@@ -217,7 +229,8 @@ class SMCStrategy(BaseStrategy):
             breakdown = buy_breakdown
             reasons = buy_reasons
         elif (
-            final_sell_score > final_buy_score
+            effective_allow_short
+            and final_sell_score > final_buy_score
             and final_sell_score >= self._min_score_threshold
             and sell_qualified
         ):
@@ -227,23 +240,37 @@ class SMCStrategy(BaseStrategy):
             reasons = sell_reasons
         else:
             direction = SignalDirection.WAIT
-            total_score = max(final_buy_score, final_sell_score)
-            breakdown = buy_breakdown if final_buy_score >= final_sell_score else sell_breakdown
+            if (
+                not effective_allow_short
+                and final_sell_score > final_buy_score
+                and final_sell_score >= self._min_score_threshold
+                and sell_qualified
+            ):
+                short_suppressed = True
+                total_score = final_sell_score
+                breakdown = sell_breakdown
+                reasons = [
+                    "SHORT_DISABLED: SMC Long-Only mode active (allow_short=False); SELL setup suppressed.",
+                    *sell_reasons[:3],
+                ]
+            else:
+                total_score = max(final_buy_score, final_sell_score)
+                breakdown = buy_breakdown if final_buy_score >= final_sell_score else sell_breakdown
 
-            reasons = [
-                f"MARKET BIAS: NEUTRAL / WAIT (Score: {total_score:.1f}/100, Min required: {self._min_score_threshold:.1f}).",
-                f"Market State: {structure.market_state}",
-                f"Technical Bias: {indicators.confluence_bias} (Score: {indicators.confluence_score:+.0f})",
-            ]
-            # Include best catalysts as context, surfacing any floor veto first.
-            best_catalysts = buy_reasons if final_buy_score >= final_sell_score else sell_reasons
-            best_catalysts = sorted(
-                best_catalysts,
-                key=lambda c: 0 if "Floor Not Met" in c else 1,
-            )
-            for c in best_catalysts[:3]:
-                if not c.startswith("MARKET BIAS"):
-                    reasons.append(f"Observation: {c}")
+                reasons = [
+                    f"MARKET BIAS: NEUTRAL / WAIT (Score: {total_score:.1f}/100, Min required: {self._min_score_threshold:.1f}).",
+                    f"Market State: {structure.market_state}",
+                    f"Technical Bias: {indicators.confluence_bias} (Score: {indicators.confluence_score:+.0f})",
+                ]
+                # Include best catalysts as context, surfacing any floor veto first.
+                best_catalysts = buy_reasons if final_buy_score >= final_sell_score else sell_reasons
+                best_catalysts = sorted(
+                    best_catalysts,
+                    key=lambda c: 0 if "Floor Not Met" in c else 1,
+                )
+                for c in best_catalysts[:3]:
+                    if not c.startswith("MARKET BIAS"):
+                        reasons.append(f"Observation: {c}")
 
         return StrategyResult(
             strategy_name=self.name,
@@ -255,6 +282,8 @@ class SMCStrategy(BaseStrategy):
                 "sell_score": final_sell_score,
                 "buy_fatal": buy_fatal,
                 "sell_fatal": sell_fatal,
+                "allow_short": effective_allow_short,
+                "short_suppressed": short_suppressed,
             },
             score_breakdown=breakdown,
         )

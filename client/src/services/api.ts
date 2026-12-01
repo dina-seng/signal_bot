@@ -38,6 +38,10 @@ export interface HealthResponse {
 
 export interface AppConfig {
   min_confluence_score: number;
+  smc_allow_short?: boolean;
+  min_sl_points?: number;
+  max_sl_points?: number;
+  max_open_positions?: number;
   duplicate_cooldown_hours: number;
   risk_per_order_pct: number;
   news_buffer_pre_min: number;

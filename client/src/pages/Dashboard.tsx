@@ -332,7 +332,8 @@ export const Dashboard: React.FC = () => {
         const matrixSignals: TradeSignal[] = SUPPORTED_PAIRS.map((sym) => {
           // Find matching unified signal for this symbol
           const matching = bSignals.find((s) => s.symbol === sym);
-          const hasActiveActionable = matching && matching.status === 'ACTIVE' && (matching.direction === 'BUY' || matching.direction === 'SELL');
+          const allowShort = appConfig?.smc_allow_short === true;
+          const hasActiveActionable = matching && matching.status === 'ACTIVE' && (matching.direction === 'BUY' || (allowShort && matching.direction === 'SELL'));
 
           if (hasActiveActionable && matching) {
             const isBuy = matching.direction === 'BUY';
@@ -600,8 +601,9 @@ export const Dashboard: React.FC = () => {
         const bSignals: BackendSignal[] = snap.signals;
         setSignals(SUPPORTED_PAIRS.map((sym) => {
           const matching = bSignals.find((s) => s.symbol === sym);
+          const allowShort = snap.config?.smc_allow_short === true;
           const actionable = matching && matching.status === 'ACTIVE' &&
-            (matching.direction === 'BUY' || matching.direction === 'SELL');
+            (matching.direction === 'BUY' || (allowShort && matching.direction === 'SELL'));
           if (actionable && matching) {
             const isBuy = matching.direction === 'BUY';
             const entry = matching.entry_price || prices[sym] || 0;

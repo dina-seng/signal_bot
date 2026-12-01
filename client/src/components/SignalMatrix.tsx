@@ -146,6 +146,15 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
           Single-Asset Focus &bull; XAU/USD
         </span>
 
+        {appConfig?.smc_allow_short !== true && (
+          <span
+            title="Production Lock: SMC Scanner emits Long-Only (BUY) setups"
+            className="flex-shrink-0 px-2 sm:px-2.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 flex items-center gap-1.5"
+          >
+            Long-Only (BUY)
+          </span>
+        )}
+
         {/* Scan Markets & Threshold flow inline (badge → button → threshold) and wrap as a group */}
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto sm:ml-auto min-w-0">
           {onTriggerScan && (
@@ -182,7 +191,9 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
         <div className="rounded-2xl bg-zinc-900/40 backdrop-blur-md border border-white/10 p-8 sm:p-10 text-center font-mono w-full min-w-0">
           <p className="text-sm text-zinc-300 font-semibold mb-1">No Active Signals For XAU/USD</p>
           <p className="text-xs text-zinc-500 max-w-md mx-auto">
-            Awaiting confirmed liquidity sweep and order-flow imbalance before triggering trade setup.
+            {appConfig?.smc_allow_short !== true
+              ? 'Long-Only mode active: awaiting confirmed bullish liquidity sweep and displacement setup.'
+              : 'Awaiting confirmed liquidity sweep and order-flow imbalance before triggering trade setup.'}
           </p>
         </div>
       ) : (

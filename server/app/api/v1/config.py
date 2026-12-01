@@ -4,6 +4,7 @@ from typing import List
 from fastapi import APIRouter
 from pydantic import BaseModel
 from app.core.config import settings, ACTIVE_SYMBOLS
+from app.services.signals.risk_engine import MIN_SL_POINTS, RiskEngine
 
 router = APIRouter(prefix="/config", tags=["Configuration"])
 
@@ -11,6 +12,10 @@ router = APIRouter(prefix="/config", tags=["Configuration"])
 class AppConfigResponse(BaseModel):
     """Read-only system configuration schema containing zero secrets."""
     min_confluence_score: float
+    smc_allow_short: bool
+    min_sl_points: float
+    max_sl_points: float
+    max_open_positions: int
     duplicate_cooldown_hours: int
     risk_per_order_pct: float
     news_buffer_pre_min: int
@@ -35,8 +40,13 @@ class AppConfigResponse(BaseModel):
 @router.get("", response_model=AppConfigResponse)
 def get_system_config():
     """Retrieve read-only system settings and operational thresholds."""
+    min_sl, max_sl = RiskEngine._sl_distance_bounds("XAU/USD")
     return AppConfigResponse(
         min_confluence_score=settings.MIN_SETUP_SCORE,
+        smc_allow_short=settings.SMC_ALLOW_SHORT,
+        min_sl_points=min_sl,
+        max_sl_points=max_sl,
+        max_open_positions=settings.MAX_OPEN_POSITIONS,
         duplicate_cooldown_hours=settings.SIGNAL_COOLDOWN_HOURS,
         risk_per_order_pct=settings.MAX_RISK_PERCENT,
         news_buffer_pre_min=settings.NEWS_BLACKOUT_BEFORE_MINUTES,

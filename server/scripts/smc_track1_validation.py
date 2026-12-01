@@ -563,6 +563,77 @@ def run_track1_suite(
     }
 
 
+def evaluate_hard_gates(suite: Dict[str, Any]) -> Dict[str, Any]:
+    """Evaluate Sprint 1 Long-Only hard gates."""
+    ov = suite["overall"]
+    ci_lo = float(suite["bootstrap_95_ci"]["expectancy_r"][0])
+    gates = {
+        "t_stat_gt_2_0": ov["t_stat"] > 2.0,
+        "ci_lower_gt_0": ci_lo > 0.0,
+        "max_dd_pct_lt_25": ov["max_dd_pct"] < 25.0,
+        "pf_r_gt_1_20": ov["pf_r"] > 1.20,
+    }
+    return {
+        "gates": gates,
+        "passed_count": sum(1 for v in gates.values() if v),
+        "total_gates": len(gates),
+        "all_passed": all(gates.values()),
+    }
+
+
+def compute_baseline_delta(
+    long_suite: Dict[str, Any],
+    baseline_json_path: Path,
+) -> Optional[Dict[str, Any]]:
+    """Compute delta between Long-Only and bi-directional baseline JSON."""
+    if not baseline_json_path.exists():
+        return None
+    base = json.loads(baseline_json_path.read_text(encoding="utf-8"))
+    b_ov = base["primary_portfolio_baseline_v2"]["overall"]
+    b_ci = base["primary_portfolio_baseline_v2"]["bootstrap_95_ci"]
+    l_ov = long_suite["overall"]
+    l_ci = long_suite["bootstrap_95_ci"]
+    return {
+        "baseline_path": str(baseline_json_path),
+        "baseline": {
+            "n": b_ov["n"],
+            "win_rate": b_ov["win_rate"],
+            "exp_r": b_ov["exp_r"],
+            "pf_r": b_ov["pf_r"],
+            "total_r": b_ov["total_r"],
+            "max_dd_r": b_ov["max_dd_r"],
+            "max_dd_pct": b_ov["max_dd_pct"],
+            "t_stat": b_ov["t_stat"],
+            "ci_95_r": b_ci["expectancy_r"],
+            "positive_folds": base["primary_portfolio_baseline_v2"]["positive_folds"],
+        },
+        "long_only": {
+            "n": l_ov["n"],
+            "win_rate": l_ov["win_rate"],
+            "exp_r": l_ov["exp_r"],
+            "pf_r": l_ov["pf_r"],
+            "total_r": l_ov["total_r"],
+            "max_dd_r": l_ov["max_dd_r"],
+            "max_dd_pct": l_ov["max_dd_pct"],
+            "t_stat": l_ov["t_stat"],
+            "ci_95_r": l_ci["expectancy_r"],
+            "positive_folds": long_suite["positive_folds"],
+        },
+        "delta": {
+            "n": l_ov["n"] - b_ov["n"],
+            "win_rate": round(l_ov["win_rate"] - b_ov["win_rate"], 2),
+            "exp_r": round(l_ov["exp_r"] - b_ov["exp_r"], 4),
+            "pf_r": round(l_ov["pf_r"] - b_ov["pf_r"], 3),
+            "total_r": round(l_ov["total_r"] - b_ov["total_r"], 2),
+            "max_dd_r": round(l_ov["max_dd_r"] - b_ov["max_dd_r"], 2),
+            "max_dd_pct": round(l_ov["max_dd_pct"] - b_ov["max_dd_pct"], 2),
+            "t_stat": round(l_ov["t_stat"] - b_ov["t_stat"], 3),
+            "ci_lower_r": round(l_ci["expectancy_r"][0] - b_ci["expectancy_r"][0], 4),
+            "positive_folds": long_suite["positive_folds"] - base["primary_portfolio_baseline_v2"]["positive_folds"],
+        },
+    }
+
+
 def format_markdown_report(bundle: Dict[str, Any]) -> str:
     """Format an executive Markdown validation report."""
     meta = bundle["meta"]
@@ -572,22 +643,45 @@ def format_markdown_report(bundle: Dict[str, Any]) -> str:
 
     ov = p["overall"]
     ci = p["bootstrap_95_ci"]
-    verdict_pass = (
-        ov["t_stat"] >= 2.0
-        and ci["expectancy_r"][0] > 0.0
-        and p["positive_folds"] >= 3
-    )
+    hg = bundle.get("hard_gate_evaluation") or evaluate_hard_gates(p)
+    verdict_pass = hg["all_passed"]
+    mode_tag = "Long-Only (`allow_short=False`)" if meta.get("long_only") else "Bi-Directional"
 
     lines: List[str] = [
-        "# SMC Strategy — Track 1 Statistical Validation Report (Full 6.8-Year History)",
+        f"# SMC Strategy ({mode_tag}) — Track 1 Statistical Validation Report (Full 6.8-Year History)",
         "",
         f"**Window**: `{meta['period_start'][:10]}` → `{meta['period_end'][:10]}` "
         f"({meta['years']:.2f} years | {meta['open_market_bars']:,} open-market 15m bars | "
         f"{meta['qualifying_signal_bars']:,} qualifying `SMCStrategy` signal bars)",
         "",
         f"**Primary Validation Verdict (`SMC Baseline v2 — Portfolio-Constrained, optionB-v1`)**: "
-        f"{'PASS — STATISTICALLY ROBUST' if verdict_pass else 'FAIL / INCONCLUSIVE — NOT STATISTICALLY ROBUST AT p < 0.05'}",
+        f"{'PASS — ALL HARD GATES CLEARED' if verdict_pass else 'FAIL / PARTIAL — HARD GATE NOT FULLY CLEARED'}",
         "",
+    ]
+
+    delta_info = bundle.get("delta_vs_bidirectional")
+    if delta_info:
+        b = delta_info["baseline"]
+        l = delta_info["long_only"]
+        dl = delta_info["delta"]
+        lines.extend([
+            "## 0. Delta vs Bi-Directional Baseline & Hard-Gate Verdict",
+            "",
+            "| Metric | Bi-Directional Baseline | Long-Only (`allow_short=False`) | Delta | Hard Gate | Status |",
+            "| :--- | ---: | ---: | ---: | :--- | :---: |",
+            f"| Trades (n) | {b['n']:,} | {l['n']:,} | {dl['n']:+,} | — | — |",
+            f"| Win Rate | {b['win_rate']:.2f}% | {l['win_rate']:.2f}% | {dl['win_rate']:+.2f}% | — | — |",
+            f"| Expectancy (R) | {b['exp_r']:+.4f}R | {l['exp_r']:+.4f}R | {dl['exp_r']:+.4f}R | — | — |",
+            f"| **Profit Factor (R)** | {b['pf_r']:.3f} | **{l['pf_r']:.3f}** | **{dl['pf_r']:+.3f}** | `PF(R) > 1.20` | {'PASS' if hg['gates']['pf_r_gt_1_20'] else 'FAIL'} |",
+            f"| Total R | {b['total_r']:+.2f}R | {l['total_r']:+.2f}R | {dl['total_r']:+.2f}R | — | — |",
+            f"| **t-stat** | {b['t_stat']:.3f} | **{l['t_stat']:.3f}** | **{dl['t_stat']:+.3f}** | `t-stat > 2.0` | {'PASS' if hg['gates']['t_stat_gt_2_0'] else 'FAIL'} |",
+            f"| **95% Day-Cluster CI Lower** | {b['ci_95_r'][0]:+.4f}R | **{l['ci_95_r'][0]:+.4f}R** | **{dl['ci_lower_r']:+.4f}R** | `CI_lo > 0.0` | {'PASS' if hg['gates']['ci_lower_gt_0'] else 'FAIL'} |",
+            f"| **Max DD (%)** | {b['max_dd_pct']:.2f}% ({b['max_dd_r']:.2f}R) | **{l['max_dd_pct']:.2f}%** ({l['max_dd_r']:.2f}R) | **{dl['max_dd_pct']:+.2f}%** ({dl['max_dd_r']:+.2f}R) | `Max DD < 25%` | {'PASS' if hg['gates']['max_dd_pct_lt_25'] else 'FAIL'} |",
+            f"| Positive Walk-Forward Folds | {b['positive_folds']}/5 | {l['positive_folds']}/5 | {dl['positive_folds']:+d} | — | — |",
+            "",
+        ])
+
+    lines.extend([
         "---",
         "",
         "## 1. Executive Summary Across SMC Execution Models",
@@ -621,7 +715,7 @@ def format_markdown_report(bundle: Dict[str, Any]) -> str:
         "",
         "| Fold | Window | n | Win % | PF (R) | Expectancy (R) | Total R | Max DD (R) | t-stat | Positive? |",
         "| :---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
-    ]
+    ])
     for f in p["walk_forward_5_folds"]:
         lines.append(
             f"| {f['fold']} | {f['start']} → {f['end']} | {f['n']} | {f['win_rate']:.2f}% | "
@@ -683,9 +777,27 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run Track 1 Statistical Validation on SMCStrategy (6.8y).")
     parser.add_argument("--cache-db", type=Path, default=DEFAULT_CACHE_DB)
     parser.add_argument("--ckpt-dir", type=Path, default=DEFAULT_CKPT_DIR)
-    parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON_OUT)
-    parser.add_argument("--md-out", type=Path, default=DEFAULT_MD_OUT)
+    parser.add_argument("--long-only", action="store_true", help="Filter signals to Long-Only (allow_short=False)")
+    parser.add_argument(
+        "--compare-baseline",
+        type=Path,
+        default=DEFAULT_JSON_OUT,
+        help="Bi-directional baseline JSON path for delta comparison when --long-only is set",
+    )
+    parser.add_argument("--json-out", type=Path, default=None)
+    parser.add_argument("--md-out", type=Path, default=None)
     args = parser.parse_args()
+
+    json_out = args.json_out or (
+        REPO_ROOT / "reports" / "smc_track1_validation_long_only.json"
+        if args.long_only
+        else DEFAULT_JSON_OUT
+    )
+    md_out = args.md_out or (
+        REPO_ROOT / "reports" / "smc_track1_validation_long_only_report.md"
+        if args.long_only
+        else DEFAULT_MD_OUT
+    )
 
     print(f"[*] Loading open-market 15m candles from {args.cache_db} ...", flush=True)
     bars = load_open_market_15m(args.cache_db)
@@ -695,6 +807,14 @@ def main() -> None:
         [b.high for b in bars], [b.low for b in bars], [b.close for b in bars], period=14
     )
     all_sigs = load_signal_checkpoints(args.ckpt_dir)
+    if args.long_only:
+        raw_count = len(all_sigs)
+        all_sigs = [s for s in all_sigs if str(s.get("direction")).upper() == "BUY"]
+        print(
+            f"[*] Long-Only filter active (allow_short=False): kept {len(all_sigs):,} BUY bars, "
+            f"suppressed {raw_count - len(all_sigs):,} SELL bars",
+            flush=True,
+        )
 
     period_start = bars[0].timestamp
     period_end = bars[-1].timestamp + TF_15M
@@ -749,9 +869,18 @@ def main() -> None:
             sp_port, _ = apply_portfolio_rules(sp_dist)
         cost_sensitivity.append({"spread": sp, **summarize_trades(sp_port)})
 
+    hard_gate = evaluate_hard_gates(primary_suite)
+    delta_vs_bi = (
+        compute_baseline_delta(primary_suite, args.compare_baseline)
+        if args.long_only
+        else None
+    )
+
     bundle = {
         "meta": {
             "strategy": "Strategy A (SMC Sniper)",
+            "long_only": bool(args.long_only),
+            "allow_short": not bool(args.long_only),
             "period_start": period_start.isoformat(),
             "period_end": period_end.isoformat(),
             "years": round(years, 2),
@@ -763,27 +892,32 @@ def main() -> None:
             "portfolio_skips": port_skips,
             "default_spread": DEFAULT_SPREAD,
         },
+        "hard_gate_evaluation": hard_gate,
+        "delta_vs_bidirectional": delta_vs_bi,
         "primary_portfolio_baseline_v2": primary_suite,
         "unconstrained_baseline_v2": unconstrained_suite,
         "live_dynamic_buffered": dyn_suite,
         "cost_sensitivity": cost_sensitivity,
     }
 
-    args.json_out.parent.mkdir(parents=True, exist_ok=True)
-    args.json_out.write_text(json.dumps(bundle, indent=2), encoding="utf-8")
+    json_out.parent.mkdir(parents=True, exist_ok=True)
+    json_out.write_text(json.dumps(bundle, indent=2), encoding="utf-8")
     md_text = format_markdown_report(bundle)
-    args.md_out.write_text(md_text, encoding="utf-8")
+    md_out.write_text(md_text, encoding="utf-8")
 
     ov = primary_suite["overall"]
     ci = primary_suite["bootstrap_95_ci"]
     print("=" * 96)
     print(
-        f"SMC TRACK 1 VALIDATION (6.8y) | Portfolio n={ov['n']} | WR={ov['win_rate']:.2f}% | "
+        f"SMC TRACK 1 VALIDATION ({'LONG-ONLY ' if args.long_only else ''}6.8y) | "
+        f"Portfolio n={ov['n']} | WR={ov['win_rate']:.2f}% | "
         f"PF={ov['pf_r']:.3f} | Exp={ov['exp_r']:+.4f}R | TotalR={ov['total_r']:+.2f}R | "
-        f"t={ov['t_stat']:.3f} | 95% CI={ci['expectancy_r']} | PosFolds={primary_suite['positive_folds']}/5"
+        f"MaxDD={ov['max_dd_pct']:.2f}% | t={ov['t_stat']:.3f} | "
+        f"95% CI={ci['expectancy_r']} | PosFolds={primary_suite['positive_folds']}/5 | "
+        f"HARD_GATE={'PASS' if hard_gate['all_passed'] else 'FAIL'}"
     )
-    print(f"Saved JSON: {args.json_out}")
-    print(f"Saved MD  : {args.md_out}")
+    print(f"Saved JSON: {json_out}")
+    print(f"Saved MD  : {md_out}")
     print("=" * 96)
 
 

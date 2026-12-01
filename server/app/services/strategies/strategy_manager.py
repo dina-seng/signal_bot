@@ -40,9 +40,10 @@ class StrategyManager:
         else:
             # Lazy imports to avoid circular dependency:
             # strategy_manager -> smc_strategy -> signals.evaluators -> signals.__init__ -> confluence_engine -> strategy_manager
+            from app.core.config import settings
             from app.services.strategies.smc_strategy import SMCStrategy
             self.strategies = [
-                SMCStrategy(),
+                SMCStrategy(allow_short=settings.SMC_ALLOW_SHORT),
             ]
 
 
