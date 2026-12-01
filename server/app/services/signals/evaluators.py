@@ -596,3 +596,8 @@ class ConsensusFilter:
         # it as ``buy_fatal``/``sell_fatal`` metadata). It is now always False:
         # directional conflict is a score penalty, never a veto.
         return penalized_total, breakdown, all_catalysts, False
+
+
+# Re-export isolated Path A strategy evaluator alongside existing evaluators.
+from app.services.strategies.vwap_rsi_bb.evaluator import VwapRsiBbEvaluator  # noqa: E402,F401
+
