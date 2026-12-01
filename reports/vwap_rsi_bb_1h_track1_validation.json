@@ -1,0 +1,228 @@
+{
+  "overall": {
+    "n": 316,
+    "win_rate": 51.27,
+    "pf_r": 1.038,
+    "pf_usd": 1.112,
+    "exp_r": 0.019,
+    "total_r": 6.0,
+    "max_dd_pct": 2.62,
+    "t_stat": 0.317
+  },
+  "bootstrap_95_ci": {
+    "expectancy_r": [
+      -0.0994,
+      0.1342
+    ],
+    "pf_r": [
+      0.824,
+      1.295
+    ],
+    "pf_usd": [
+      0.825,
+      1.535
+    ],
+    "clusters_days": 274
+  },
+  "walk_forward_5_folds": [
+    {
+      "fold": 1,
+      "start": "2020-02-09",
+      "end": "2021-06-21",
+      "n": 63,
+      "win_rate": 49.21,
+      "pf_r": 0.925,
+      "pf_usd": 0.87,
+      "exp_r": -0.0393,
+      "total_r": -2.47,
+      "max_dd_pct": 1.31,
+      "t_stat": -0.298
+    },
+    {
+      "fold": 2,
+      "start": "2021-06-21",
+      "end": "2022-11-02",
+      "n": 51,
+      "win_rate": 47.06,
+      "pf_r": 0.763,
+      "pf_usd": 0.841,
+      "exp_r": -0.1376,
+      "total_r": -7.02,
+      "max_dd_pct": 0.77,
+      "t_stat": -0.909
+    },
+    {
+      "fold": 3,
+      "start": "2022-11-02",
+      "end": "2024-03-19",
+      "n": 70,
+      "win_rate": 54.29,
+      "pf_r": 1.152,
+      "pf_usd": 1.169,
+      "exp_r": 0.0727,
+      "total_r": 5.09,
+      "max_dd_pct": 0.42,
+      "t_stat": 0.568
+    },
+    {
+      "fold": 4,
+      "start": "2024-03-19",
+      "end": "2025-07-30",
+      "n": 80,
+      "win_rate": 46.25,
+      "pf_r": 0.873,
+      "pf_usd": 0.741,
+      "exp_r": -0.0692,
+      "total_r": -5.54,
+      "max_dd_pct": 2.31,
+      "t_stat": -0.597
+    },
+    {
+      "fold": 5,
+      "start": "2025-07-30",
+      "end": "2026-12-01",
+      "n": 52,
+      "win_rate": 61.54,
+      "pf_r": 1.783,
+      "pf_usd": 1.663,
+      "exp_r": 0.3065,
+      "total_r": 15.94,
+      "max_dd_pct": 1.6,
+      "t_stat": 2.037
+    }
+  ],
+  "per_year": [
+    {
+      "year": 2020,
+      "n": 41,
+      "win_rate": 46.34,
+      "pf_r": 0.834,
+      "pf_usd": 0.825,
+      "exp_r": -0.0911,
+      "total_r": -3.73,
+      "max_dd_pct": 1.03,
+      "t_stat": -0.555
+    },
+    {
+      "year": 2021,
+      "n": 46,
+      "win_rate": 50.0,
+      "pf_r": 0.925,
+      "pf_usd": 0.952,
+      "exp_r": -0.0411,
+      "total_r": -1.89,
+      "max_dd_pct": 0.67,
+      "t_stat": -0.25
+    },
+    {
+      "year": 2022,
+      "n": 40,
+      "win_rate": 47.5,
+      "pf_r": 0.79,
+      "pf_usd": 0.791,
+      "exp_r": -0.1158,
+      "total_r": -4.63,
+      "max_dd_pct": 0.72,
+      "t_stat": -0.711
+    },
+    {
+      "year": 2023,
+      "n": 44,
+      "win_rate": 61.36,
+      "pf_r": 1.528,
+      "pf_usd": 1.577,
+      "exp_r": 0.2146,
+      "total_r": 9.44,
+      "max_dd_pct": 0.27,
+      "t_stat": 1.35
+    },
+    {
+      "year": 2024,
+      "n": 58,
+      "win_rate": 44.83,
+      "pf_r": 0.796,
+      "pf_usd": 0.752,
+      "exp_r": -0.1156,
+      "total_r": -6.7,
+      "max_dd_pct": 1.1,
+      "t_stat": -0.846
+    },
+    {
+      "year": 2025,
+      "n": 62,
+      "win_rate": 51.61,
+      "pf_r": 1.172,
+      "pf_usd": 1.032,
+      "exp_r": 0.0833,
+      "total_r": 5.17,
+      "max_dd_pct": 2.12,
+      "t_stat": 0.607
+    },
+    {
+      "year": 2026,
+      "n": 25,
+      "win_rate": 64.0,
+      "pf_r": 1.903,
+      "pf_usd": 1.796,
+      "exp_r": 0.3344,
+      "total_r": 8.36,
+      "max_dd_pct": 1.63,
+      "t_stat": 1.554
+    }
+  ],
+  "buy_and_hold": {
+    "start_price": 1574.73499,
+    "end_price": 3643.84879,
+    "spot_return_pct": 131.39,
+    "spot_max_dd_pct": 38.78,
+    "lot001_usd_pnl": 2069.11,
+    "avg_sl_r_equiv": 124.56,
+    "strategy_lot001_usd_pnl": 286.19
+  },
+  "cost_sensitivity": [
+    {
+      "spread": 0.0,
+      "n": 316,
+      "win_rate": 51.27,
+      "pf_r": 1.111,
+      "pf_usd": 1.165,
+      "exp_r": 0.0541,
+      "total_r": 17.09,
+      "max_dd_pct": 2.13,
+      "t_stat": 0.903
+    },
+    {
+      "spread": 0.4,
+      "n": 316,
+      "win_rate": 51.27,
+      "pf_r": 1.038,
+      "pf_usd": 1.112,
+      "exp_r": 0.019,
+      "total_r": 6.0,
+      "max_dd_pct": 2.62,
+      "t_stat": 0.317
+    },
+    {
+      "spread": 0.6,
+      "n": 316,
+      "win_rate": 51.27,
+      "pf_r": 1.003,
+      "pf_usd": 1.086,
+      "exp_r": 0.0015,
+      "total_r": 0.46,
+      "max_dd_pct": 3.1,
+      "t_stat": 0.024
+    },
+    {
+      "spread": 0.8,
+      "n": 316,
+      "win_rate": 51.27,
+      "pf_r": 0.969,
+      "pf_usd": 1.061,
+      "exp_r": -0.0161,
+      "total_r": -5.09,
+      "max_dd_pct": 3.57,
+      "t_stat": -0.269
+    }
+  ]
+}

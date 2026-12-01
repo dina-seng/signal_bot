@@ -47,6 +47,13 @@ class Settings(BaseSettings):
         le=100.0,
         validation_alias=AliasChoices("MIN_SETUP_SCORE", "MIN_CONFLUENCE_SCORE"),
     )
+    SMC_ALLOW_SHORT: bool = Field(
+        default=False,
+        description=(
+            "Production Lock: Allow SMC SELL signals. Locked to False (Long-Only "
+            "Live Dynamic-Buffered alpha: 20pt SL floor, 25pt cap, 3.0R TP, single-slot)."
+        ),
+    )
     MIN_RR: float = Field(
         default=2.0,
         ge=1.0,

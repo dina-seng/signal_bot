@@ -398,3 +398,130 @@ class TestStrategyArchitecture:
         # Stale sweep should NOT award 20 pts
         res_liq = liq_eval.evaluate(SignalDirection.BUY, struct, current_price=2000.0)
         assert res_liq.score == 0.0
+
+    def test_smc_strategy_long_only_suppresses_sell_by_default(self):
+        """Verify SMCStrategy defaults to Long-Only (allow_short=False) and suppresses SELL."""
+        now = datetime.now(timezone.utc)
+        base_struct = StructureAnalysisResponse(
+            symbol="XAU/USD",
+            timeframe="1h",
+            trend=TrendDirection.BEARISH,
+            trend_strength=1.0,
+            key_support=1970.0,
+            key_resistance=2010.0,
+            total_candles=50,
+            total_swings=6,
+            timestamp=now,
+        )
+        structure = AdvancedStructureAnalysisResponse(
+            symbol="XAU/USD",
+            timeframe="1h",
+            trend=TrendDirection.BEARISH,
+            trend_strength=1.0,
+            market_state="BEARISH_TREND_CONTINUATION",
+            base_structure=base_struct,
+            latest_bos=BreakoutEvent(
+                index=46,
+                timestamp=now,
+                event_type=BOSCHOCHType.BEARISH_BOS,
+                breakout_price=1985.0,
+                broken_swing_price=1990.0,
+                broken_swing_index=40,
+                broken_swing_timestamp=now,
+                displacement_strength=0.9,
+            ),
+            latest_sweep=LiquiditySweep(
+                index=45,
+                timestamp=now,
+                sweep_type=LiquidityEventType.BUY_SIDE_SWEEP,
+                swept_level=2005.0,
+                sweep_extreme=2008.0,
+                close_price=2000.0,
+                wick_ratio=0.75,
+                pips_swept=30.0,
+            ),
+            liquidity_pools=[],
+            sr_zones=[],
+        )
+        mtf = MultiTimeframeStructureResponse(
+            symbol="XAU/USD",
+            primary_timeframe="4h",
+            primary_trend=TrendDirection.BEARISH,
+            alignment=MultiTimeframeAlignment.BEARISH_ALIGNED,
+            alignment_score=1.0,
+            timeframes={"4h": base_struct, "1h": base_struct, "15m": base_struct},
+            summary="All timeframes Bearish Aligned",
+        )
+        active_fvg = FairValueGap(
+            index=44,
+            timestamp=now,
+            fvg_type=FVGType.BEARISH_FVG,
+            top_price=2005.0,
+            bottom_price=1995.0,
+            gap_size=10.0,
+            gap_pips=100.0,
+            is_mitigated=False,
+        )
+        indicators = IndicatorAnalysisResponse(
+            symbol="XAU/USD",
+            timeframe="1h",
+            timestamp=now,
+            current_price=2000.0,
+            ema=EMASnapshot(ema_trend="NEUTRAL"),
+            rsi=RSISnapshot(rsi_value=50.0, condition="NEUTRAL"),
+            atr=ATRSnapshot(atr_value=5.0, atr_pips=50.0),
+            divergences=[],
+            recent_patterns=[
+                PriceActionPattern(
+                    index=49,
+                    timestamp=now,
+                    pattern_type=PatternType.BEARISH_PIN_BAR,
+                    confidence=1.0,
+                    description="Strong Bearish Pin Bar",
+                )
+            ],
+            active_fvgs=[active_fvg],
+            confluence_bias="NEUTRAL",
+            confluence_score=0.0,
+        )
+
+        default_strat = SMCStrategy(min_score_threshold=75.0)
+        assert default_strat.allow_short is False
+        suppressed = default_strat.analyze(
+            symbol="XAU/USD",
+            timeframe="1h",
+            candles=[],
+            indicators=indicators,
+            structure=structure,
+            mtf=mtf,
+        )
+        assert suppressed.direction == SignalDirection.WAIT
+        assert suppressed.metadata["allow_short"] is False
+        assert suppressed.metadata["short_suppressed"] is True
+        assert any("SHORT_DISABLED" in r for r in suppressed.reasons)
+
+        short_enabled = SMCStrategy(min_score_threshold=75.0, allow_short=True)
+        allowed = short_enabled.analyze(
+            symbol="XAU/USD",
+            timeframe="1h",
+            candles=[],
+            indicators=indicators,
+            structure=structure,
+            mtf=mtf,
+        )
+        assert allowed.direction == SignalDirection.SELL
+        assert allowed.metadata["allow_short"] is True
+        assert allowed.metadata["short_suppressed"] is False
+
+    def test_production_config_lock_long_only_dynamic_buffered(self):
+        """Verify Long-Only Live Dynamic-Buffered production config defaults are locked."""
+        from app.core.config import settings
+        from app.services.signals.risk_engine import MIN_SL_POINTS, RiskEngine
+
+        assert settings.SMC_ALLOW_SHORT is False
+        assert settings.MIN_RR_TP1 == 3.0
+        assert settings.PARTIAL_CLOSE_AT_TP1 is False
+        assert settings.MAX_OPEN_POSITIONS == 1
+        assert MIN_SL_POINTS == 20.0
+        assert RiskEngine._sl_distance_bounds("XAU/USD") == (20.0, 25.0)
+        assert StrategyManager().strategies[0].allow_short is False

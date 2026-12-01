@@ -596,3 +596,5 @@ class ConsensusFilter:
         # it as ``buy_fatal``/``sell_fatal`` metadata). It is now always False:
         # directional conflict is a score penalty, never a veto.
         return penalized_total, breakdown, all_catalysts, False
+
+

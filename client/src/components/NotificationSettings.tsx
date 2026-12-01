@@ -340,7 +340,7 @@ export const NotificationSettings: React.FC<NotificationSettingsProps> = ({
             <div>
               <h3 className="text-sm font-bold text-white uppercase tracking-wider">Automated Background Market Scanner</h3>
               <p className="text-[10px] text-slate-500">
-                Continuous daemon scanning 1h / 15m SMC confluence across major pairs
+                Continuous daemon scanning 1h / 15m Long-Only SMC confluence on XAU/USD
               </p>
             </div>
           </div>

@@ -1,0 +1,67 @@
+============================================================================================================
+PHASE 2 BACKTEST - SMC PRO v2.5 (faithful Pine mirror)
+============================================================================================================
+SIGNAL : SMCProStrategy.analyze() on closed 15m bars; score == 100.0 on the
+         Pine setup bar only. Pivots 5/5, ATR14, 0.15xATR EQH/EQL, 0.10xATR
+         sweeps, 20-bar sequence timeout, 120-bar zone life, one-shot taps,
+         pivot-midpoint discount, display-only 15m/60m/240m EMA50 bias.
+EXECUTION (unchanged from Live SMC Dynamic Buffered):
+  Entry : 15m close +/- half-spread 0.05; 0.01 lot, $1.00/point
+  SL    : RiskEngine.resolve_levels + apply_min_sl_buffer (20pt floor, 25pt cap)
+  TP    : 3.0:1 from final SL distance
+  Slots : one open trade at a time; same-bar SL priority; opportunity-key dedup
+
+SCENARIOS
+  A = NO FILTERS (pure Pine mirror).
+  B = ADDITIONAL session filter 08:00-20:00 UTC on decision time — ADDITION TO PINE, not part of the Pine source.
+
+DATA / HONESTY GUARD
+  Bars used           : 161,095 15m bars
+  Actual range        : 2020-01-24T02:00:00+00:00 -> 2026-11-27T21:45:00+00:00
+  Bars evaluated      : 160,995 (warm-up 100; 0 errors; 83 months)
+  Qualifying signals  : A 1,061 / B 619
+  Dedup skipped       : A 0 / B 0
+  Single-slot skipped : A 612 / B 307
+  Open at end         : A 1 / B 1
+
+HEADLINE (no extra cost; half-spread embedded in entry)
+  Model                                  | Trades | Win Rate |  Net PnL $ | Profit Factor | Max Drawdown $ (%) | Expectancy $
+  ----------------------------------------------------------------------------------------------------------------------
+  SMC Pro A (no filters, Pine mirror)    |    448 |   23.88% |     -460.02 |         0.93 |   1,230.64 (79.84%) |      -1.03
+  SMC Pro B (+ 08:00-20:00 UTC session)  |    311 |   22.83% |     -600.49 |         0.88 |   1,048.15 (77.04%) |      -1.93
+
+STRESS - additional $0.40 round-trip per trade
+  A: net $-639.22, win rate 23.88%, PF 0.91, expectancy $-1.43
+  B: net $-724.89, win rate 22.83%, PF 0.85, expectancy $-2.33
+
+YEAR-BY-YEAR (grouped by decision year)
+  Year | A Trades | A Win % | A Net $   | B Trades | B Win % | B Net $
+  --------------------------------------------------------------------------------------
+  2020 |       41 |   36.59% |     380.95 |       37 |   32.43% |     220.55
+  2021 |       41 |   19.51% |    -180.83 |       34 |   23.53% |     -40.48
+  2022 |       45 |   17.78% |    -260.65 |       32 |   18.75% |    -160.40
+  2023 |       42 |   19.05% |    -200.50 |       35 |    8.57% |    -461.15
+  2024 |       58 |   31.03% |     279.05 |       43 |   25.58% |      20.05
+  2025 |       95 |   17.89% |    -531.86 |       56 |   21.43% |    -155.95
+  2026 |      126 |   26.19% |      53.82 |       74 |   25.68% |     -23.11
+
+OCTOBER / NOVEMBER 2026 (specific months)
+  Month   | Scenario | Trades | Win Rate | Net PnL $ | PF     | Expectancy
+  ----------------------------------------------------------------------------------------
+  2026-10  | A (no filters)    |      9 |    22.22% |     -20.05 |   0.86 |      -2.23
+  2026-10  | B (+session)      |      4 |    50.00% |      80.20 |   3.00 |      20.05
+  2026-11  | A (no filters)    |      9 |    11.11% |    -105.25 |   0.36 |     -11.69
+  2026-11  | B (+session)      |      5 |     0.00% |    -105.25 |   0.00 |     -21.05
+
+COMPARISON TABLE - baseline vs SMC Pro
+  Model                                  | Trades | Win Rate |  Net PnL $ | Profit Factor
+  ----------------------------------------------------------------------------------------
+  Live SMC Dynamic Buffered              |    458 |   27.95% |    1,114.74 |          1.16
+  SMC Pro A (no filters, Pine mirror)    |    448 |   23.88% |     -460.02 |         0.9
+  SMC Pro B (+ 08:00-20:00 UTC session)  |    311 |   22.83% |     -600.49 |         0.8
+
+VERDICT vs BREAK-EVEN
+  Break-even win rate at 3.0:1 = 25.00%
+  A win rate 23.88% -> FAIL
+  B win rate 22.83% -> FAIL
+============================================================================================================
