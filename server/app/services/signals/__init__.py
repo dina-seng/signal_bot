@@ -8,7 +8,6 @@ from app.services.signals.evaluators import (
     PillarEvaluation,
     PriceActionConsensusEvaluator,
     StructureConsensusEvaluator,
-    VwapRsiBbEvaluator,
 )
 from app.services.signals.path_validator import PathValidator
 from app.services.signals.risk_engine import RiskEngine, RiskLevels
@@ -33,6 +32,5 @@ __all__ = [
     "StructureConsensusEvaluator",
     "StructuralLevelEngine",
     "StructuralLevels",
-    "VwapRsiBbEvaluator",
 ]
 

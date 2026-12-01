@@ -34,10 +34,12 @@ ENRICHED_COLUMNS: Final[list[str]] = [
     "close",
     "volume",
     "ema_50",
+    "ema_200",
     "bb_lower",
     "bb_middle",
     "bb_upper",
     "rsi_14",
+    "atr_14",
     "vwap",
 ]
 
@@ -156,7 +158,7 @@ def _extract_bbands(bbands: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Seri
 
 
 class VwapRsiBbFeatureEnricher:
-    """Enriches existing Twelve Data OHLCV bars with VWAP, RSI, BB, and EMA50.
+    """Enriches existing Twelve Data OHLCV bars with VWAP, RSI, BB, ATR, EMA50, and EMA200.
 
     All indicator calculations use ``pandas-ta`` exclusively so rolling and
     recursive smoothing match the validated research specification.
@@ -166,15 +168,19 @@ class VwapRsiBbFeatureEnricher:
         self,
         *,
         ema_length: int = 50,
+        ema_200_length: int = 200,
         bb_length: int = 20,
         bb_std: float = 2.0,
         rsi_length: int = 14,
+        atr_length: int = 14,
         vwap_anchor: str = "D",
     ) -> None:
         self.ema_length = ema_length
+        self.ema_200_length = ema_200_length
         self.bb_length = bb_length
         self.bb_std = bb_std
         self.rsi_length = rsi_length
+        self.atr_length = atr_length
         self.vwap_anchor = vwap_anchor
 
     def enrich(
@@ -184,7 +190,7 @@ class VwapRsiBbFeatureEnricher:
         closed_only: bool = True,
         dropna: bool = True,
     ) -> pd.DataFrame:
-        """Compute ``ema_50``, ``bb_*``, ``rsi_14``, and ``vwap`` on Twelve Data bars.
+        """Compute ``ema_50``, ``ema_200``, ``bb_*``, ``rsi_14``, ``atr_14``, and ``vwap`` on Twelve Data bars.
 
         Note on Twelve Data spot feeds (e.g., ``XAU/USD``): when all input
         bars carry ``volume == 0.0``, a uniform unit tick volume (``1.0``) is
@@ -202,7 +208,8 @@ class VwapRsiBbFeatureEnricher:
         Returns:
             Enriched ``pd.DataFrame`` ready for ``generate_signals()`` with columns:
             ``['timestamp', 'open', 'high', 'low', 'close', 'volume',
-            'ema_50', 'bb_lower', 'bb_middle', 'bb_upper', 'rsi_14', 'vwap']``.
+            'ema_50', 'ema_200', 'bb_lower', 'bb_middle', 'bb_upper',
+            'rsi_14', 'atr_14', 'vwap']``.
 
         Raises:
             ValueError: If input data is empty, malformed, or insufficient to
@@ -225,10 +232,17 @@ class VwapRsiBbFeatureEnricher:
         )
 
         ema_series = ta.ema(work["close"], length=self.ema_length)
+        ema_200_series = ta.ema(work["close"], length=self.ema_200_length)
         bbands_df = ta.bbands(
             work["close"], length=self.bb_length, std=self.bb_std
         )
         rsi_series = ta.rsi(work["close"], length=self.rsi_length)
+        atr_series = ta.atr(
+            high=work["high"],
+            low=work["low"],
+            close=work["close"],
+            length=self.atr_length,
+        )
         vwap_series = ta.vwap(
             high=work["high"],
             low=work["low"],
@@ -239,22 +253,26 @@ class VwapRsiBbFeatureEnricher:
 
         if (
             ema_series is None
+            or ema_200_series is None
             or bbands_df is None
             or rsi_series is None
+            or atr_series is None
             or vwap_series is None
         ):
             raise ValueError(
                 "Insufficient OHLCV bars to compute pandas-ta indicators "
-                f"(received {len(work)} bars; EMA requires >= {self.ema_length})."
+                f"(received {len(work)} bars; EMA200 requires >= {self.ema_200_length})."
             )
 
         bb_lower, bb_middle, bb_upper = _extract_bbands(bbands_df)
 
         work["ema_50"] = ema_series
+        work["ema_200"] = ema_200_series
         work["bb_lower"] = bb_lower
         work["bb_middle"] = bb_middle
         work["bb_upper"] = bb_upper
         work["rsi_14"] = rsi_series
+        work["atr_14"] = atr_series
         work["vwap"] = vwap_series
 
         enriched = work.dropna() if dropna else work
@@ -263,7 +281,7 @@ class VwapRsiBbFeatureEnricher:
         if dropna and enriched.empty:
             raise ValueError(
                 "No bars remain after dropping indicator warm-up NaNs "
-                f"(received {len(work)} bars; need > {self.ema_length})."
+                f"(received {len(work)} bars; need > {max(self.ema_length, self.ema_200_length)})."
             )
 
         enriched.attrs["vwap_volume_proxy"] = volume_proxy_used
@@ -274,9 +292,11 @@ def enrich_ohlcv(
     data: Union[pd.DataFrame, Sequence[Any]],
     *,
     ema_length: int = 50,
+    ema_200_length: int = 200,
     bb_length: int = 20,
     bb_std: float = 2.0,
     rsi_length: int = 14,
+    atr_length: int = 14,
     vwap_anchor: str = "D",
     closed_only: bool = True,
     dropna: bool = True,
@@ -284,9 +304,11 @@ def enrich_ohlcv(
     """Functional wrapper around ``VwapRsiBbFeatureEnricher.enrich``."""
     enricher = VwapRsiBbFeatureEnricher(
         ema_length=ema_length,
+        ema_200_length=ema_200_length,
         bb_length=bb_length,
         bb_std=bb_std,
         rsi_length=rsi_length,
+        atr_length=atr_length,
         vwap_anchor=vwap_anchor,
     )
     return enricher.enrich(data, closed_only=closed_only, dropna=dropna)

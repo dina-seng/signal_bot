@@ -598,6 +598,3 @@ class ConsensusFilter:
         return penalized_total, breakdown, all_catalysts, False
 
 
-# Re-export isolated Path A strategy evaluator alongside existing evaluators.
-from app.services.strategies.vwap_rsi_bb.evaluator import VwapRsiBbEvaluator  # noqa: E402,F401
-

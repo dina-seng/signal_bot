@@ -1,0 +1,33 @@
+{
+  "strategy": "VWAP + RSI + BB Mean-Reversion",
+  "symbol": "XAU/USD",
+  "timeframe": "15m",
+  "period_start": "2025-11-30T23:00:00+00:00",
+  "period_end": "2026-11-27T21:45:00+00:00",
+  "bars_evaluated": 23920,
+  "spread_cost_round_trip": 0.4,
+  "single_position_only": true,
+  "signals_triggered": 18,
+  "skipped_overlapping": 6,
+  "total_trades_filled": 18,
+  "void_entries": 0,
+  "win_rate_pct": 16.67,
+  "profit_factor_r": 0.591,
+  "profit_factor_usd": 0.572,
+  "gross_profit_usd": 180.62,
+  "gross_loss_usd": 315.7,
+  "max_drawdown_pct": 1.75,
+  "max_drawdown_r": 8.24,
+  "total_r": -6.25,
+  "avg_expectancy_r": -0.347,
+  "avg_win_r": 3.01,
+  "avg_loss_r": -1.019,
+  "target_rr": 3.0,
+  "initial_equity_usd": 10000.0,
+  "final_equity_usd": 9864.92,
+  "total_return_pct": -1.35,
+  "exit_breakdown": {
+    "STOP_LOSS": 15,
+    "TP2": 3
+  }
+}

@@ -1,0 +1,80 @@
+======================================================================================================================
+PHASE 2 BACKTEST - SMC PRO v2.5: FAITHFUL MIRROR vs TRADEABLE VARIANT
+======================================================================================================================
+SIGNAL : Pine setup bar only (score == 100). Pivots 5/5, ATR14, 0.15xATR
+         EQH/EQL, 0.10xATR sweeps, 20-bar sequence timeout, 120-bar zone
+         life, one-shot taps, pivot-midpoint discount filter.
+ENTRY  : 15m close +/- half-spread; 0.01 lot; $1.00 per 1.00 price point.
+EXIT   : subsequent bars' High/Low; both in one bar -> SL wins; 3.0R TP.
+SLOTS  : one open trade at a time; opportunity-key dedup (XAU/USD_1h_<DIR>_<ts>).
+
+SCENARIOS
+  A = Pine mirror, structural SL via RiskEngine.resolve_levels + 20pt floor/25pt cap.
+  B = SMCProTradeableStrategy with gates A/B/C DISABLED -> isolates the ZONE STOP.
+      Zone SL = swept-extreme or tapped-zone boundary, whichever is FURTHER from
+      entry, then apply_min_sl_buffer (20pt floor, no 25pt cap). TP = 3R.
+  C = SMCProTradeableStrategy with gates A/B/C ENABLED (additions, not Pine rules):
+      Gate A: CHoCH/BOS break bar body > 1.0 x ATR(14)  (displacement).
+      Gate B: tapped zone created AFTER the sweep (zone.index > sweep.index).
+      Gate C: 1H EMA50 not strongly against the trade (> 1 x ATR(14) away).
+
+DATA / HONESTY GUARD
+  Bars used           : 161,095 15m bars
+  Actual range        : 2020-01-24T02:00:00+00:00 -> 2026-11-27T21:45:00+00:00
+  Bars evaluated      : mirror 160,995 (0 err) / tradeable 160,995 (0 err); warm-up 100; 83 months
+  Pine setup bars     : A 1,061 / B 1,061 / C 336
+  Dedup skipped       : A 0 / B 0 / C 0
+  Single-slot skipped : A 612 / B 729 / C 144
+  Open at end         : A 1 / B 1 / C 1
+
+GATE ATTRIBUTION (setup bars surviving each gate, single engine pass)
+  Total Pine setup bars before gates : 1,061
+  A (break body > 1.0xATR)         : rejects    498 -> survives    563 ( 53.1%)
+  B (zone newer than sweep)        : rejects     49 -> survives  1,012 ( 95.4%)
+  C (1H EMA50 alignment)           : rejects    420 -> survives    641 ( 60.4%)
+  Any gate (Scenario C population)      : rejects    725 -> survives    336 ( 31.7%)
+
+COMPARISON TABLE (no extra cost; half-spread embedded in entry)
+  Model                                    | Trades | Win Rate |  Net PnL $ | Profit Factor | Max Drawdown $ (%) | Expectancy $
+  --------------------------------------------------------------------------------------------------------------------------------
+  Live SMC Dynamic Buffered (reference)    |    458 |   27.95% |    1,114.74 |          1.16 |        n/a (   n/a) |        n/a
+  SMC Pro A (Pine mirror, structural SL)   |    448 |   23.88% |     -460.02 |          0.93 |   1,230.64 (79.84%) |      -1.03
+  SMC Pro B (zone SL, gates off)           |    331 |   25.98% |      343.07 |          1.05 |     813.07 (52.39%) |       1.04
+  SMC Pro C (zone SL + gates A/B/C)        |    191 |   26.70% |      700.59 |          1.17 |     472.06 (40.14%) |       3.67
+  --------------------------------------------------------------------------------------------------------------------------------
+  Delta C - A (net PnL)                    |   -257 |   +2.82% |   +1,160.61 |         +0.24 |    -758.58
+
+STRESS - additional $0.40 round-trip per trade (all scenarios)
+  Scenario                          | Trades | Win Rate |  Net PnL $ | Profit Factor | Expectancy $
+  --------------------------------------------------------------------------------------------------------
+  SMC Pro A (Pine mirror, structural SL) |    448 |   23.88% |     -639.22 |          0.91 |      -1.43
+  SMC Pro B (zone SL, gates off)    |    331 |   25.98% |      210.67 |          1.03 |       0.64
+  SMC Pro C (zone SL + gates A/B/C) |    191 |   26.70% |      624.19 |          1.15 |       3.27
+
+YEAR-BY-YEAR (grouped by decision year)
+  Year | A Trd | A Win% | A Net $   | B Trd | B Win% | B Net $   | C Trd | C Win% | C Net $
+  --------------------------------------------------------------------------------------------------------
+  2020 |    41 |  36.59% |    380.95 |    43 |  34.88% |    270.83 |    32 |  25.00% |    -52.54 
+  2021 |    41 |  19.51% |   -180.83 |    27 |  18.52% |    -74.14 |    22 |  18.18% |   -101.82 
+  2022 |    45 |  17.78% |   -260.65 |    39 |  25.64% |     25.37 |    19 |  42.11% |    330.41 
+  2023 |    42 |  19.05% |   -200.50 |    26 |  15.38% |   -242.80 |    20 |   5.00% |   -362.80 
+  2024 |    58 |  31.03% |    279.05 |    54 |  33.33% |    336.36 |    29 |  27.59% |    -35.53 
+  2025 |    95 |  17.89% |   -531.86 |    66 |  19.70% |   -158.63 |    33 |  33.33% |    462.37 
+  2026 |   126 |  26.19% |     53.82 |    76 |  27.63% |    186.07 |    36 |  30.56% |    460.50 
+
+OCTOBER / NOVEMBER 2026 (specific months)
+  Month   | Scenario                          | Trades | Win Rate | Net PnL $ | PF     | Expectancy
+  --------------------------------------------------------------------------------------------------------
+  2026-10  | SMC Pro A (Pine mirror, structural SL) |      9 |   22.22% |    -20.05 |   0.86 |      -2.23
+  2026-10  | SMC Pro B (zone SL, gates off)    |      9 |   22.22% |    -20.00 |   0.86 |      -2.22
+  2026-10  | SMC Pro C (zone SL + gates A/B/C) |      6 |   16.67% |    -40.00 |   0.60 |      -6.67
+  2026-11  | SMC Pro A (Pine mirror, structural SL) |      9 |   11.11% |   -105.25 |   0.36 |     -11.69
+  2026-11  | SMC Pro B (zone SL, gates off)    |      9 |   11.11% |   -358.85 |   0.23 |     -39.87
+  2026-11  | SMC Pro C (zone SL + gates A/B/C) |      4 |    0.00% |   -380.44 |   0.00 |     -95.11
+
+VERDICT - user success target: Scenario C win rate > 25% AND profit factor > 1.1
+  Break-even win rate at 3.0:1 = 25.00%
+  SMC Pro A (Pine mirror, structural SL)   WR  23.88% | PF   0.93 -> FAIL
+  SMC Pro B (zone SL, gates off)           WR  25.98% | PF   1.05 -> FAIL
+  SMC Pro C (zone SL + gates A/B/C)        WR  26.70% | PF   1.17 -> PASS
+======================================================================================================================
