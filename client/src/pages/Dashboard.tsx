@@ -1117,7 +1117,7 @@ export const Dashboard: React.FC = () => {
               Dev: Quote Diagnostics
             </button>
             <span className="hidden xl:inline text-zinc-400">
-              Active Instrument: <strong className="text-zinc-200">XAU/USD (Gold Focus)</strong>
+              Active Instrument: <strong className="text-zinc-200">XAU/USD Long-Only</strong>
             </span>
             <span className="text-zinc-700 hidden xl:inline">|</span>
             <span

@@ -180,6 +180,7 @@ def test_scoring_engine_and_confluence_engine_parity():
         symbol="EUR/USD",
         candles_primary=candles,
         timeframe="1h",
+        backtest_mode=True,
     )
 
     assert score_dir == conf_sig.direction

@@ -1,6 +1,6 @@
-"""Live SMC Paper-Trading Monitoring Script.
+"""Live SMC Paper-Trading Monitoring Script (Gold-Only / XAU/USD).
 
-Queries the paper-trading database for all executed SMC trades over the last
+Queries the paper-trading database for executed XAU/USD SMC trades over the last
 30 / 60 / 90 days (plus all-time), computes rolling performance & drawdown
 metrics, compares live metrics against backtested expectations, prints a
 console report, and writes ``reports/live_smc_monitoring.json``.
@@ -27,30 +27,33 @@ for _p in (str(SERVER_ROOT), str(SCRIPTS_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from app.core.config import settings  # noqa: E402
+from app.core.config import ACTIVE_SYMBOLS, settings  # noqa: E402
 from app.core.database import SessionLocal  # noqa: E402
 from app.models.paper import PaperTrade, VirtualAccount  # noqa: E402
+from app.services.market_data.symbols import UnknownSymbolError, normalize_symbol  # noqa: E402
 from app.services.signals.risk_engine import MIN_SL_POINTS, RiskEngine  # noqa: E402
 from replay_metrics import compute_core_metrics  # noqa: E402
 
 DEFAULT_JSON_OUT = REPO_ROOT / "reports" / "live_smc_monitoring.json"
+MONITORED_SYMBOL = "XAU/USD"
 ROLLING_WINDOWS_DAYS = (30, 60, 90)
 MIN_SAMPLE_FOR_VERDICT = 30
 
-# Operational monitoring targets & 6.84y Live Dynamic-Buffered benchmark
+# Operational monitoring targets & 6.84y Live Dynamic-Buffered Gold Track 1 benchmark
 BACKTEST_EXPECTATIONS: Dict[str, Any] = {
     "target_win_rate_pct": 45.0,
     "target_expectancy_r": 0.20,
     "breakeven_win_rate_at_3r_pct": 25.0,
     "live_dynamic_buffered_6_84y": {
-        "n": 330,
-        "win_rate_pct": 32.73,
-        "expectancy_r": 0.2895,
-        "pf_r": 1.422,
-        "max_dd_pct": 13.24,
-        "t_stat": 2.797,
-        "day_cluster_95ci_r": [0.0747, 0.4955],
+        "n": 372,
+        "win_rate_pct": 39.25,
+        "expectancy_r": 0.2821,
+        "pf_r": 1.480,
+        "max_dd_pct": 12.45,
+        "t_stat": 3.199,
+        "day_cluster_95ci_r": [0.0994, 0.4590],
         "positive_folds": 5,
+        "positive_years": 7,
     },
 }
 
@@ -173,9 +176,14 @@ def collect_live_smc_report(
     *,
     account_id: Optional[int] = None,
     as_of: Optional[datetime] = None,
+    symbol: str = MONITORED_SYMBOL,
 ) -> Dict[str, Any]:
-    """Query the live paper-trading DB and compute 30/60/90d + all-time metrics."""
+    """Query the live paper-trading DB for XAU/USD trades and compute 30/60/90d + all-time metrics."""
     now = _ensure_utc(as_of) or datetime.now(timezone.utc)
+    try:
+        target_symbol = normalize_symbol(symbol)
+    except UnknownSymbolError:
+        target_symbol = MONITORED_SYMBOL
     target_account_id = (
         int(account_id)
         if account_id is not None
@@ -191,12 +199,18 @@ def collect_live_smc_report(
         )
         trades = (
             db.query(PaperTrade)
-            .filter(PaperTrade.account_id == target_account_id)
+            .filter(
+                PaperTrade.account_id == target_account_id,
+                PaperTrade.symbol == target_symbol,
+            )
             .order_by(PaperTrade.opened_at.asc())
             .all()
         )
     finally:
         db.close()
+
+    # Defensive guard: strictly enforce Gold-only portfolio tracking
+    trades = [t for t in trades if t.symbol == target_symbol]
 
     initial_balance = float(account.initial_balance) if account else 1000.0
     current_balance = float(account.balance) if account else initial_balance
@@ -247,11 +261,13 @@ def collect_live_smc_report(
         window_label="All Time",
     )
 
-    min_sl, max_sl = RiskEngine._sl_distance_bounds("XAU/USD")
+    min_sl, max_sl = RiskEngine._sl_distance_bounds(target_symbol)
     return {
         "generated_at_utc": now.isoformat(),
         "production_lock": {
             "strategy": "Strategy A (SMC Sniper)",
+            "symbol": target_symbol,
+            "active_symbols": list(ACTIVE_SYMBOLS),
             "smc_allow_short": bool(settings.SMC_ALLOW_SHORT),
             "min_sl_points": float(MIN_SL_POINTS),
             "max_sl_points": float(max_sl),
@@ -288,7 +304,7 @@ def format_console_report(report: Dict[str, Any]) -> str:
     lines = [
         "=" * 106,
         f"LIVE SMC PAPER-TRADING MONITOR ({report['generated_at_utc'][:19]}Z)",
-        f"Config Lock : Long-Only (SMC_ALLOW_SHORT={lock['smc_allow_short']}) | "
+        f"Config Lock : {lock.get('symbol', MONITORED_SYMBOL)} Long-Only (SMC_ALLOW_SHORT={lock['smc_allow_short']}) | "
         f"SL={lock['min_sl_points']:g}-{lock['max_sl_points']:g}pts | "
         f"TP={lock['min_rr_tp1']:g}R (partial={lock['partial_close_at_tp1']}) | "
         f"MaxOpen={lock['max_open_positions']}",

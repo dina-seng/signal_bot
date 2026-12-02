@@ -21,8 +21,6 @@ from app.schemas.signal import (
     SignalResponse,
     SignalStatus,
 )
-from app.schemas.structure import TrendDirection 
-from app.services.structure.ltf_confirmation import LTFConfirmationEngine
 from app.services.indicators import IndicatorService
 from app.services.liquidity import LiquidityService
 from app.services.news import NewsFilterEngine
@@ -31,14 +29,6 @@ from app.services.market_data import (
     ensure_utc_datetime,
     filter_closed_candles,
     log_latest_candle,
-)
-from app.services.signals.evaluators import (
-    ConsensusFilter,
-    LiquiditySMCConsensusEvaluator,
-    MomentumIndicatorConsensusEvaluator,
-    PillarEvaluation,
-    PriceActionConsensusEvaluator,
-    StructureConsensusEvaluator,
 )
 from app.services.signals.path_validator import PathValidator
 from app.services.signals.risk_engine import RiskEngine
@@ -79,15 +69,6 @@ class ConfluenceEngine:
         self.risk_engine = risk_engine or RiskEngine()
         self.path_validator = PathValidator()
         self.min_score_threshold = min_score_threshold or settings.MIN_SETUP_SCORE
-
-        self.ltf_confirmation_engine = LTFConfirmationEngine()
-
-        # Sub-strategy modular evaluators (kept for backward compat with ScoringEngine)
-        self.structure_evaluator = StructureConsensusEvaluator()
-        self.liquidity_evaluator = LiquiditySMCConsensusEvaluator()
-        self.indicator_evaluator = MomentumIndicatorConsensusEvaluator()
-        self.price_action_evaluator = PriceActionConsensusEvaluator()
-        self.consensus_filter = ConsensusFilter(min_score_threshold=self.min_score_threshold)
 
         # Pluggable strategy manager (lazy import to avoid circular dependency)
         if strategy_manager is not None:
@@ -196,10 +177,10 @@ class ConfluenceEngine:
             context="SIGNAL EVALUATION",
             is_fresh=not staleness.is_stale,
         )
-        
+
         # ✅ HARD BLOCK: Refuse to analyze if data is too old
         max_allowed_age = 2.0 if timeframe in ["1h", "4h"] else 1.0
-        
+
         if staleness.is_stale and staleness.age_hours > max_allowed_age:
             sig_ts = latest_candle_ts or ensure_utc_datetime(as_of) or datetime.now(timezone.utc)
             return (
@@ -644,7 +625,7 @@ class ConfluenceEngine:
             else:
                 current_htf_trend = "RANGING"
 
-        # Run all strategies
+        # Run all strategies (archived FX symbols are skipped in live mode)
         strategy_results: List[StrategyResult] = self.strategy_manager.run_all_strategies(
             symbol=symbol,
             timeframe=timeframe,
@@ -654,6 +635,7 @@ class ConfluenceEngine:
             mtf=mtf_analysis,
             candles_15m=c_15m,
             htf_trend=current_htf_trend,
+            allow_disabled_symbols=backtest_mode,
         )
 
         # 15m candles are the Risk Engine's sole source for structural SL.

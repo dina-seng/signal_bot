@@ -1,7 +1,7 @@
 """Modular Sub-Strategy Consensus Evaluators and Agreement/Conflict Filter."""
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Dict, List, Optional, Tuple
 
 from app.core.config import settings
 from app.core.logging import logger
@@ -127,7 +127,7 @@ class StructureConsensusEvaluator:
             elif structure.latest_choch and structure.latest_choch.event_type == BOSCHOCHType.BULLISH_CHOCH and _is_recent(structure.latest_choch.index):
                 score += 12.0
                 catalysts.append("Confirmed Bullish CHOCH/MSS (Structural Reversal)")
-            
+
             # Opposing break check (only within recency window)
             if structure.latest_choch and structure.latest_choch.event_type == BOSCHOCHType.BEARISH_CHOCH and _is_recent(structure.latest_choch.index):
                 opposing.append("Opposing Bearish CHOCH detected")

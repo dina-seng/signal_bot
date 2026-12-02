@@ -1,7 +1,11 @@
 {
-  "generated_at_utc": "2026-12-01T16:05:44.367493+00:00",
+  "generated_at_utc": "2026-12-02T13:44:30.216945+00:00",
   "production_lock": {
     "strategy": "Strategy A (SMC Sniper)",
+    "symbol": "XAU/USD",
+    "active_symbols": [
+      "XAU/USD"
+    ],
     "smc_allow_short": false,
     "min_sl_points": 20.0,
     "max_sl_points": 25.0,
@@ -24,17 +28,18 @@
     "target_expectancy_r": 0.2,
     "breakeven_win_rate_at_3r_pct": 25.0,
     "live_dynamic_buffered_6_84y": {
-      "n": 330,
-      "win_rate_pct": 32.73,
-      "expectancy_r": 0.2895,
-      "pf_r": 1.422,
-      "max_dd_pct": 13.24,
-      "t_stat": 2.797,
+      "n": 372,
+      "win_rate_pct": 39.25,
+      "expectancy_r": 0.2821,
+      "pf_r": 1.48,
+      "max_dd_pct": 12.45,
+      "t_stat": 3.199,
       "day_cluster_95ci_r": [
-        0.0747,
-        0.4955
+        0.0994,
+        0.459
       ],
-      "positive_folds": 5
+      "positive_folds": 5,
+      "positive_years": 7
     }
   },
   "rolling_windows": {
@@ -57,8 +62,8 @@
       "current_drawdown_pct": 4.01,
       "vs_target_win_rate_delta_pct": -45.0,
       "vs_target_expectancy_delta_r": -1.2,
-      "vs_backtest_win_rate_delta_pct": -32.73,
-      "vs_backtest_expectancy_delta_r": -1.2895,
+      "vs_backtest_win_rate_delta_pct": -39.25,
+      "vs_backtest_expectancy_delta_r": -1.2821,
       "status": "INSUFFICIENT_SAMPLE"
     },
     "60d": {
@@ -80,8 +85,8 @@
       "current_drawdown_pct": 4.01,
       "vs_target_win_rate_delta_pct": -45.0,
       "vs_target_expectancy_delta_r": -1.2,
-      "vs_backtest_win_rate_delta_pct": -32.73,
-      "vs_backtest_expectancy_delta_r": -1.2895,
+      "vs_backtest_win_rate_delta_pct": -39.25,
+      "vs_backtest_expectancy_delta_r": -1.2821,
       "status": "INSUFFICIENT_SAMPLE"
     },
     "90d": {
@@ -103,8 +108,8 @@
       "current_drawdown_pct": 4.01,
       "vs_target_win_rate_delta_pct": -45.0,
       "vs_target_expectancy_delta_r": -1.2,
-      "vs_backtest_win_rate_delta_pct": -32.73,
-      "vs_backtest_expectancy_delta_r": -1.2895,
+      "vs_backtest_win_rate_delta_pct": -39.25,
+      "vs_backtest_expectancy_delta_r": -1.2821,
       "status": "INSUFFICIENT_SAMPLE"
     },
     "all_time": {
@@ -126,8 +131,8 @@
       "current_drawdown_pct": 4.01,
       "vs_target_win_rate_delta_pct": -45.0,
       "vs_target_expectancy_delta_r": -1.2,
-      "vs_backtest_win_rate_delta_pct": -32.73,
-      "vs_backtest_expectancy_delta_r": -1.2895,
+      "vs_backtest_win_rate_delta_pct": -39.25,
+      "vs_backtest_expectancy_delta_r": -1.2821,
       "status": "INSUFFICIENT_SAMPLE"
     }
   },

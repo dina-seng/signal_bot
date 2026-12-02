@@ -1,8 +1,7 @@
 """Signal Generation and Orchestration Service."""
 
 from datetime import datetime, timezone
-import hashlib
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import List, Optional, Sequence, Union
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
 
@@ -15,26 +14,21 @@ from app.schemas.news import NewsBlackoutCheckResponse
 from app.schemas.signal import (
     MarketScanResponse,
     MarketScanSymbolResult,
-    RiskParameters,
-    ScoreBreakdown,
     SignalDirection,
     SignalResponse,
-    SignalStatus,
 )
 from app.services.indicators import IndicatorService
 from app.services.liquidity import LiquidityService
 from app.services.market_data import (
     check_data_staleness,
-    ensure_utc_datetime,
     filter_closed_candles,
     log_latest_candle,
 )
-from app.services.signals.path_validator import PathValidator
 from app.services.news import NewsFilterEngine
 from app.services.signals.confluence_engine import ConfluenceEngine
 from app.services.signals.risk_engine import RiskEngine
 from app.services.signals.scoring_engine import SignalScoringEngine
-from app.services.structure import MultiTimeframeStructureEngine, StructureEngine
+from app.services.structure import MultiTimeframeStructureEngine
 
 
 class SignalGenerator:
@@ -49,7 +43,7 @@ class SignalGenerator:
         news_filter: Optional[NewsFilterEngine] = None,
         scoring_engine: Optional[SignalScoringEngine] = None,
         risk_engine: Optional[RiskEngine] = None,
-        
+
     ):
         self.confluence_engine = confluence_engine or ConfluenceEngine(
             liquidity_service=liquidity_service,
@@ -58,7 +52,6 @@ class SignalGenerator:
             news_filter=news_filter,
             risk_engine=risk_engine,
         )
-        self.path_validator = PathValidator()
         self.liquidity_service = self.confluence_engine.liquidity_service
         self.mtf_engine = self.confluence_engine.mtf_engine
         self.indicator_service = self.confluence_engine.indicator_service

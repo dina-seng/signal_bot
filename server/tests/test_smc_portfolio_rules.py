@@ -6,8 +6,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+ARCHIVE_DIR = Path(__file__).resolve().parents[1] / "research" / "archive"
+for _p in (str(SCRIPTS_DIR), str(ARCHIVE_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 import pytest
 

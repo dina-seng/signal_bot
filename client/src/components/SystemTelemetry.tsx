@@ -267,7 +267,7 @@ export const SystemTelemetry: React.FC<SystemTelemetryProps> = ({
           <div className="flex items-center justify-between text-[10px] text-zinc-400 pb-1">
             <span className="uppercase tracking-wider flex items-center gap-1">
               <ShieldCheck className="w-3 h-3 text-emerald-400" />
-              SMC Scanner &bull; Long-Only
+              XAU/USD &bull; Long-Only
             </span>
             <span
               className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${

@@ -229,7 +229,7 @@ export const SidebarContent: React.FC<SidebarProps> = ({
           <div className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400">
             <span className="flex items-center gap-1.5 whitespace-nowrap">
               <Cpu className="w-3 h-3 text-zinc-500 shrink-0" />
-              SMC Scanner &bull; Long-Only
+              XAU/USD &bull; Long-Only
             </span>
             <span
               className={`font-semibold shrink-0 ${

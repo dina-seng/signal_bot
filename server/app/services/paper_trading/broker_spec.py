@@ -55,6 +55,13 @@ BROKER_SPECS: Dict[str, BrokerSpec] = {
         lot_step=Decimal("0.0001"),
         currency="USD",
     ),
+    "alpaca_equity": BrokerSpec(
+        name="alpaca_equity",
+        contract_size=Decimal("1"),
+        min_lot=Decimal("1"),
+        lot_step=Decimal("1"),
+        currency="USD",
+    ),
 }
 
 DEFAULT_BROKER_SPEC_NAME = "exness_standard_xauusd"
@@ -68,14 +75,18 @@ DEFAULT_BROKER_SPEC_NAME = "exness_standard_xauusd"
 DEFAULT_SPEC_BY_ASSET_CLASS: Dict[str, str] = {
     "metal": "exness_standard_xauusd",
     "forex": "exness_micro_fx",
+    "equity": "alpaca_equity",
 }
 
 FOREX_SYMBOLS = frozenset({"EUR/USD", "USD/JPY", "GBP/USD", "AUD/USD"})
+EQUITY_SYMBOLS = frozenset({"QQQ"})
 
 
 def broker_spec_name_for(symbol: Optional[str], default: Optional[str] = None) -> str:
     """Resolve the broker profile name appropriate for ``symbol``."""
     canonical = str(symbol or "").upper().replace(" ", "")
+    if canonical in EQUITY_SYMBOLS:
+        return DEFAULT_SPEC_BY_ASSET_CLASS["equity"]
     if canonical in FOREX_SYMBOLS or (
         "/" in canonical and "XAU" not in canonical and "XAG" not in canonical
     ):

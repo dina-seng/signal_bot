@@ -26,11 +26,23 @@ UTC_TZ = timezone.utc
 T = TypeVar("T")
 
 
+EQUITY_SYMBOLS = frozenset({"QQQ", "SPY", "DIA", "IWM"})
+
+
+def is_equity(symbol: Optional[str]) -> bool:
+    """True for US cash equity/ETF tickers (e.g. QQQ)."""
+    if not symbol:
+        return False
+    return str(symbol).strip().upper() in EQUITY_SYMBOLS
+
+
 def is_forex(symbol: Optional[str]) -> bool:
-    """True for FX pairs as opposed to spot gold / indices."""
+    """True for FX pairs as opposed to spot gold / indices / equities."""
     if not symbol:
         return False
     upper = str(symbol).upper().replace("%2F", "/")
+    if is_equity(upper):
+        return False
     if "XAU" in upper or "XAG" in upper or "BTC" in upper or "ETH" in upper:
         return False
     if "JPY" in upper or "USD" in upper or "EUR" in upper or "GBP" in upper:
@@ -124,13 +136,34 @@ def _is_flat_bar(candle: T) -> bool:
     return o == h == l == c
 
 
+def is_us_equity_rth_open(ts: Optional[datetime]) -> bool:
+    """Check whether a bar timestamp falls inside US equity RTH (Mon-Fri 09:30-16:00 NY)."""
+    if ts is None:
+        return False
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC_TZ)
+
+    ny_dt = ts.astimezone(NY_TZ)
+    wd = ny_dt.weekday()
+    if wd >= 5:
+        return False
+    m_since_midnight = ny_dt.hour * 60 + ny_dt.minute
+    return 9 * 60 + 30 <= m_since_midnight < 16 * 60
+
+
 def filter_symbol_candles(candles: Sequence[T], symbol: Optional[str]) -> List[T]:
     """Symbol-aware open-market filter used by the multi-asset backtests.
 
-    Gold keeps the exact historical rules. FX additionally uses the FX session
-    window and drops flat placeholder bars (the same synthetic-bar signature
-    the gold calendar was built around).
+    Gold keeps the exact historical rules. FX uses the FX session window and
+    drops flat placeholder bars. US equities filter to Regular Trading Hours
+    (09:30-16:00 America/New_York) and drop flat placeholder bars.
     """
+    if is_equity(symbol):
+        return [
+            c
+            for c in candles
+            if is_us_equity_rth_open(getattr(c, "timestamp", None)) and not _is_flat_bar(c)
+        ]
     if not is_forex(symbol):
         return filter_open_market_candles(candles)
     return [

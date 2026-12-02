@@ -48,7 +48,7 @@ def _normalize_symbol(symbol: str) -> str:
 
 @router.get("", response_model=List[SignalResponse])
 def get_signals(
-    symbol: Optional[str] = Query(None, description="Filter by currency pair (e.g. EUR/USD)"),
+    symbol: Optional[str] = Query(None, description="Filter by instrument symbol (e.g. XAU/USD)"),
     direction: Optional[str] = Query(None, description="Filter by direction: BUY, SELL, WAIT"),
     status: Optional[str] = Query(None, description="Filter by status: ACTIVE, INVALIDATED, TP1_HIT, etc."),
     unified: bool = Query(False, description="Return unified multi-timeframe signals across pairs"),

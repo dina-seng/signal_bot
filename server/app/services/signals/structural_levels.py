@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence
 
 from app.core.config import settings
-from app.schemas.signal import SignalDirection
 from app.schemas.structure import SwingType
 from app.services.structure.swing_detector import SwingDetector
 

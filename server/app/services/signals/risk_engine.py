@@ -1,4 +1,4 @@
-﻿"""Risk Engine — the single SL/TP actor.
+"""Risk Engine — the single SL/TP actor.
 
 Strict separation of concerns:
 
@@ -94,8 +94,7 @@ class RiskEngine:
         )
         # Fixed price-unit gap used only when no valid 15m swing exists. When
         # the caller does not supply one, the asset's pip floor is used so a
-        # forex stop is not silently XAU-scaled (10.0 price units on EUR/USD
-        # would be 100,000 pips and always clamp to the cap).
+        # non-gold stop is not silently XAU-scaled.
         self._explicit_gap = gap is not None
         self.gap = gap if gap is not None else 10.0
         self.swing_lookback = (
@@ -169,9 +168,8 @@ class RiskEngine:
     def _sl_distance_bounds(symbol: str) -> tuple[float, float]:
         """Minimum / maximum stop distance in PRICE UNITS for this instrument.
 
-        Sourced from :data:`ASSET_CONFIG` (pip-denominated), so the gold
-        behaviour is unchanged while EUR/USD and USD/JPY get their own 15/25
-        pip floor and cap instead of the gold-scaled defaults.
+        Sourced from :data:`ASSET_CONFIG` (pip-denominated), keeping XAU/USD
+        geometry exact while supporting pip-based sizing for future assets.
         """
         config = get_asset_config(symbol)
         return config.min_sl_distance, config.max_sl_distance
@@ -249,8 +247,6 @@ class RiskEngine:
         max_structural_distance = asset.max_sl_distance
         if canonical == "XAU/USD":
             max_atr_fallback_distance = 2500.0 * pip_size
-        elif canonical == "USD/JPY":
-            max_atr_fallback_distance = 120.0 * pip_size
         else:
             max_atr_fallback_distance = 100.0 * pip_size
 
@@ -301,15 +297,10 @@ class RiskEngine:
         rr_tp1 = round(reward_pips_tp1 / max(1e-6, risk_pips), 2)
         rr_tp2 = round(reward_pips_tp2 / max(1e-6, risk_pips), 2)
 
-        from app.services.paper_trading.broker_spec import get_broker_spec
-
         risk_amount_usd = round(balance * (risk_pct / 100.0), 2)
         spec = self._spec_for(symbol)
         # The contract that converts a price move into USD must match the
-        # broker profile actually used for lot flooring. The old
-        # ``pip_val / pip_size`` shortcut gives 1,000 units for USD/JPY
-        # (10 / 0.01) while its broker profile is 100,000, understating risk
-        # by 100x. ``_contract_size`` is the single source of truth.
+        # broker profile actually used for lot flooring.
         contract = Decimal(str(self._contract_size(symbol)))
         raw_lots = (
             Decimal(str(risk_amount_usd)) / (Decimal(str(risk_price)) * contract)

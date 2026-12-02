@@ -10,7 +10,7 @@ penalties so the strategy can emit B-tier setups.
 """
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 from app.core.config import settings
@@ -212,11 +212,7 @@ class SMCStrategy(BaseStrategy):
         # A score alone is not a setup: the PA and confluence floors must also
         # pass (is_qualified), otherwise a floor-violating signal could be
         # accepted solely on structure + liquidity strength (N-03).
-        effective_allow_short = (
-            bool(kwargs["allow_short"])
-            if kwargs.get("allow_short") is not None
-            else self.allow_short
-        )
+        effective_allow_short = self.allow_short
         short_suppressed = False
 
         if (

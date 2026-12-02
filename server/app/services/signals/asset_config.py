@@ -3,10 +3,10 @@
 Why pips?
 ---------
 The RiskEngine historically hard-coded XAU/USD stop distances in *price points*
-(20 / 25). That is meaningless on EUR/USD (0.0001 pips) or USD/JPY (0.01 pips):
-a 20-unit stop on EUR/USD would be 200,000 pips. Every instrument therefore
-declares its stop geometry in pips here, and the RiskEngine converts to price
-units with ``pip_size`` from :mod:`app.services.market_data.symbols`.
+(20 / 25), which does not generalize across instruments with different tick/pip
+scales. Every instrument therefore declares its stop geometry in pips here, and
+the RiskEngine converts to price units with ``pip_size`` from
+:mod:`app.services.market_data.symbols`.
 
 ``min_sl_pips`` / ``max_sl_pips`` are the structural Stop-Loss floor and cap.
 A structural stop closer than the floor is WIDENED to the floor (never
@@ -36,7 +36,8 @@ class AssetConfig:
     pip_size: float
     min_sl_pips: float
     max_sl_pips: float
-    spread_pips: float          # round-trip cost (entry half + exit half)
+    spread_pips: float  # round-trip cost (entry half + exit half)
+    contract_size: float = 1.0
     description: str = ""
 
     @property
@@ -55,42 +56,27 @@ class AssetConfig:
         return self.spread_pips * self.pip_size
 
 
-# Frozen production geometry per instrument.
+# Frozen production geometry per active instrument.
 #   XAU/USD : pip=0.10 -> 200/250 pips == the legacy 20/25 price-point floor/cap.
-#   EUR/USD : pip=0.0001 -> 15/25 pips == 0.0015/0.0025 price.
-#   USD/JPY : pip=0.01   -> 15/25 pips == 0.15/0.25 price.
+#   Future equities/ETFs (e.g. QQQ via Alpaca) can be registered here alongside XAU/USD.
 ASSET_CONFIG: Dict[str, AssetConfig] = {
     "XAU/USD": AssetConfig(
         symbol="XAU/USD",
         pip_size=0.10,
         min_sl_pips=200.0,
         max_sl_pips=250.0,
-        spread_pips=4.0,   # $0.40 round-trip, the frozen Live Dynamic-Buffered cost
+        spread_pips=4.0,  # $0.40 round-trip, the frozen Live Dynamic-Buffered cost
+        contract_size=100.0,
         description="Gold spot; legacy 20pt/25pt geometry preserved",
     ),
-    "EUR/USD": AssetConfig(
-        symbol="EUR/USD",
-        pip_size=0.0001,
-        min_sl_pips=15.0,
-        max_sl_pips=25.0,
-        spread_pips=1.0,   # ~1 pip round-trip retail spread
-        description="Euro / US Dollar",
-    ),
-    "USD/JPY": AssetConfig(
-        symbol="USD/JPY",
+    "QQQ": AssetConfig(
+        symbol="QQQ",
         pip_size=0.01,
-        min_sl_pips=15.0,
-        max_sl_pips=25.0,
-        spread_pips=1.0,
-        description="US Dollar / Japanese Yen",
-    ),
-    "GBP/USD": AssetConfig(
-        symbol="GBP/USD",
-        pip_size=0.0001,
-        min_sl_pips=15.0,
-        max_sl_pips=25.0,
-        spread_pips=1.4,
-        description="British Pound / US Dollar",
+        min_sl_pips=150.0,  # $1.50 minimum structural stop
+        max_sl_pips=300.0,  # $3.00 maximum structural stop
+        spread_pips=2.0,    # $0.02 round-trip execution friction (SIP)
+        contract_size=1.0,  # 1 lot = 1 share
+        description="Invesco QQQ Trust (Nasdaq-100 ETF); 1 lot = 1 share",
     ),
 }
 
@@ -102,10 +88,7 @@ def get_asset_config(symbol: str) -> AssetConfig:
     registered) symbol still gets a sane, pip-based configuration instead of a
     gold-scaled one.
     """
-    try:
-        canonical = normalize_symbol(symbol)
-    except UnknownSymbolError:
-        raise
+    canonical = normalize_symbol(symbol)
 
     if canonical in ASSET_CONFIG:
         return ASSET_CONFIG[canonical]
@@ -117,12 +100,13 @@ def get_asset_config(symbol: str) -> AssetConfig:
         min_sl_pips=15.0,
         max_sl_pips=25.0,
         spread_pips=1.0,
+        contract_size=spec.contract_size,
         description=spec.description,
     )
 
 
 def is_forex_symbol(symbol: Optional[str]) -> bool:
-    """True for FX pairs (not spot gold / indices)."""
+    """True for FX pairs (not spot gold / equities / indices)."""
     if not symbol:
         return False
     try:
@@ -130,4 +114,4 @@ def is_forex_symbol(symbol: Optional[str]) -> bool:
     except UnknownSymbolError:
         upper = str(symbol).upper()
         return "JPY" in upper or (upper.endswith("USD") and "XAU" not in upper)
-    return canonical in ("EUR/USD", "USD/JPY", "GBP/USD")
+    return "/" in canonical and "XAU" not in canonical and "XAG" not in canonical

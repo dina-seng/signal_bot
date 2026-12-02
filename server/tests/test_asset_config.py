@@ -246,3 +246,76 @@ def test_resampler_accepts_fx_session_predicate():
         resample_ohlc(bars, "1h", calendar_aware=True, market_open=is_fx_market_open)
     ) == 1
 
+
+# --------------------------------------------------------------------------
+# QQQ Equity Configuration & RTH Calendar
+# --------------------------------------------------------------------------
+def test_qqq_asset_config_and_risk_engine_sizing():
+    from app.schemas.structure import SwingType
+    from app.services.market_data.symbols import get_instrument_spec
+    from app.services.paper_trading.broker_spec import get_broker_spec
+
+    cfg = get_asset_config("QQQ")
+    spec = get_instrument_spec("QQQ")
+    broker = get_broker_spec(symbol="QQQ")
+
+    assert cfg.pip_size == pytest.approx(0.01)
+    assert cfg.min_sl_pips == pytest.approx(150.0)
+    assert cfg.max_sl_pips == pytest.approx(300.0)
+    assert cfg.min_sl_distance == pytest.approx(1.50)
+    assert cfg.max_sl_distance == pytest.approx(3.00)
+    assert cfg.contract_size == pytest.approx(1.0)
+    assert spec.contract_size == pytest.approx(1.0)
+    assert broker.name == "alpaca_equity"
+    assert float(broker.contract_size) == pytest.approx(1.0)
+
+    # $2,000 / 1% = $20 risk budget. 1.00 tight structural stop widens to $1.50 -> 13 shares
+    levels = RiskEngine().resolve_levels(
+        symbol="QQQ",
+        direction=SignalDirection.BUY,
+        entry_price=500.00,
+        timeframe="15m",
+        candles=[],
+        swings=[_swing(499.50, SwingType.SWING_LOW)],
+        balance=2000.0,
+        risk_percent=1.0,
+    )
+    assert levels.sl_widened is True
+    assert levels.sl_distance == pytest.approx(1.50)
+    assert levels.stop_loss == pytest.approx(498.50)
+    assert levels.take_profit_1 == pytest.approx(504.50)  # 3R
+    assert levels.lot_size == pytest.approx(13.0)
+    assert levels.lot_size * levels.sl_distance <= 20.0 + 1e-9
+
+    # Wide structural stop clamps to $3.00 -> 6 shares
+    clamped = RiskEngine().resolve_levels(
+        symbol="QQQ",
+        direction=SignalDirection.BUY,
+        entry_price=500.00,
+        timeframe="15m",
+        candles=[],
+        swings=[_swing(490.00, SwingType.SWING_LOW)],
+        balance=2000.0,
+        risk_percent=1.0,
+    )
+    assert clamped.sl_distance == pytest.approx(3.00)
+    assert clamped.stop_loss == pytest.approx(497.00)
+    assert clamped.lot_size == pytest.approx(6.0)
+
+
+def test_qqq_rth_calendar_filters_extended_hours():
+    from types import SimpleNamespace
+    from app.services.market_data.calendar import filter_symbol_candles, is_us_equity_rth_open
+
+    # 2026-07-15 is EDT (UTC-4): 09:30 NY = 13:30 UTC, 16:00 NY = 20:00 UTC
+    pre = SimpleNamespace(timestamp=datetime(2026, 7, 15, 13, 15, tzinfo=timezone.utc), open=500, high=501, low=499, close=500)
+    open_bar = SimpleNamespace(timestamp=datetime(2026, 7, 15, 13, 30, tzinfo=timezone.utc), open=500, high=501, low=499, close=500)
+    last_bar = SimpleNamespace(timestamp=datetime(2026, 7, 15, 19, 45, tzinfo=timezone.utc), open=500, high=501, low=499, close=500)
+    after = SimpleNamespace(timestamp=datetime(2026, 7, 15, 20, 0, tzinfo=timezone.utc), open=500, high=501, low=499, close=500)
+
+    assert is_us_equity_rth_open(pre.timestamp) is False
+    assert is_us_equity_rth_open(open_bar.timestamp) is True
+    assert is_us_equity_rth_open(last_bar.timestamp) is True
+    assert is_us_equity_rth_open(after.timestamp) is False
+    assert filter_symbol_candles([pre, open_bar, last_bar, after], "QQQ") == [open_bar, last_bar]
+

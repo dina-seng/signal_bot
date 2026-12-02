@@ -4,7 +4,7 @@ from typing import List
 from fastapi import APIRouter
 from pydantic import BaseModel
 from app.core.config import settings, ACTIVE_SYMBOLS
-from app.services.signals.risk_engine import MIN_SL_POINTS, RiskEngine
+from app.services.signals.risk_engine import RiskEngine
 
 router = APIRouter(prefix="/config", tags=["Configuration"])
 

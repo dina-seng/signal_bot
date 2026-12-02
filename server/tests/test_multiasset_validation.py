@@ -20,7 +20,11 @@ from app.services.signals.asset_config import get_asset_config
 
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+ARCHIVE_DIR = Path(__file__).resolve().parents[1] / "research" / "archive"
+for _p in (str(SCRIPTS_DIR), str(ARCHIVE_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from multiasset_validation import (  # noqa: E402
     MAX_HOLD_BARS,
@@ -272,9 +276,6 @@ def test_summarize_reports_trades_per_week_and_drawdown():
 # Fetch guard
 # --------------------------------------------------------------------------
 def test_credit_budget_hard_stops():
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     from fetch_multiasset_15m import CreditBudget
 
     budget = CreditBudget(max_credits=2)

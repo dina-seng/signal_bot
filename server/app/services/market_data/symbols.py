@@ -5,8 +5,7 @@ and data-driven instrument specifications (pip size, point value, contract size,
 """
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional
-import html
+from typing import Dict, Optional
 
 
 class UnknownSymbolError(ValueError):
@@ -78,29 +77,39 @@ INSTRUMENT_SPECS: Dict[str, InstrumentSpec] = {
         digits=2,
         description="Nasdaq 100 Index",
     ),
+    "QQQ": InstrumentSpec(
+        canonical="QQQ",
+        base_currency="QQQ",
+        quote_currency="USD",
+        pip_size=0.01,
+        point_value_per_lot=0.01,  # 1 share * $0.01 = $0.01 per pip (1 cent)
+        contract_size=1.0,         # 1 lot = 1 share
+        digits=2,
+        description="Invesco QQQ Trust (Nasdaq-100 ETF)",
+    ),
 }
 
 
 def normalize_symbol(symbol: str) -> str:
     """Resolve a raw symbol string into its canonical internal symbol.
-    
+
     Raises UnknownSymbolError if symbol cannot be resolved.
     NEVER guesses or fuzzy-matches unknown symbols.
     """
     if not symbol:
         raise UnknownSymbolError("Symbol cannot be empty.")
-    
+
     clean = symbol.strip().upper().replace("%2F", "/")
-    
+
     # 1. Direct exact canonical match
     if clean in INSTRUMENT_SPECS:
         return clean
-        
+
     # 2. Match standard alias without slash (e.g. XAUUSD -> XAU/USD)
     for canonical in INSTRUMENT_SPECS:
         if canonical.replace("/", "") == clean.replace("/", ""):
             return canonical
-            
+
     raise UnknownSymbolError(f"Unknown symbol: '{symbol}'. Configured: {list(INSTRUMENT_SPECS.keys())}")
 
 
@@ -112,12 +121,12 @@ def get_instrument_spec(symbol: str) -> InstrumentSpec:
 
 def get_provider_symbol(symbol: str, provider: str, yahoo_gold_symbol: Optional[str] = None) -> str:
     """Map canonical internal symbol to the provider's upstream ticker.
-    
+
     Raises UnknownSymbolError if unmapped. NEVER passes canonical symbols with '/' into yfinance.
     """
     canonical = normalize_symbol(symbol)
     provider_key = provider.lower().strip()
-    
+
     if provider_key in ("twelvedata", "twelve_data"):
         twelve_map = {
             "XAU/USD": "XAU/USD",
@@ -125,11 +134,28 @@ def get_provider_symbol(symbol: str, provider: str, yahoo_gold_symbol: Optional[
             "USD/JPY": "USD/JPY",
             "GBP/USD": "GBP/USD",
             "US100": "US100",
+            "QQQ": "QQQ",
         }
         if canonical not in twelve_map:
             raise UnknownSymbolError(f"TwelveData mapping not found for symbol '{canonical}'")
         return twelve_map[canonical]
-        
+
+    elif provider_key == "alpaca":
+        alpaca_map = {
+            "QQQ": "QQQ",
+        }
+        if canonical not in alpaca_map:
+            raise UnknownSymbolError(f"Alpaca mapping not found for symbol '{canonical}'")
+        return alpaca_map[canonical]
+
+    elif provider_key in ("capital_com", "capitalcom"):
+        capital_map = {
+            "US100": "US100",
+        }
+        if canonical not in capital_map:
+            raise UnknownSymbolError(f"Capital.com mapping not found for symbol '{canonical}'")
+        return capital_map[canonical]
+
     elif provider_key == "mock":
         mock_map = {
             "XAU/USD": "MOCK_XAUUSD",
@@ -137,11 +163,12 @@ def get_provider_symbol(symbol: str, provider: str, yahoo_gold_symbol: Optional[
             "USD/JPY": "MOCK_USDJPY",
             "GBP/USD": "MOCK_GBPUSD",
             "US100": "MOCK_US100",
+            "QQQ": "MOCK_QQQ",
         }
         if canonical not in mock_map:
             raise UnknownSymbolError(f"Mock mapping not found for symbol '{canonical}'")
         return mock_map[canonical]
-        
+
     else:
         raise UnknownSymbolError(f"Unknown provider '{provider}'")
 

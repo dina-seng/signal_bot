@@ -60,7 +60,12 @@ except (AttributeError, ValueError):
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVER_ROOT = REPO_ROOT / "server"
 RESEARCH_DIR = Path(__file__).resolve().parent
-for _p in (str(SERVER_ROOT), str(SERVER_ROOT / "scripts"), str(RESEARCH_DIR)):
+for _p in (
+    str(SERVER_ROOT),
+    str(SERVER_ROOT / "scripts"),
+    str(SERVER_ROOT / "research" / "archive"),
+    str(RESEARCH_DIR),
+):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

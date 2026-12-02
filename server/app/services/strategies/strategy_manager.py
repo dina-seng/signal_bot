@@ -5,12 +5,14 @@ single entry-point (``run_all_strategies``) that fans out analysis across
 every strategy and collects the results.
 """
 
-from typing import Any, List, Optional, Sequence
+from typing import Any, FrozenSet, List, Optional, Sequence
 
+from app.core.config import ACTIVE_SYMBOLS, ARCHIVED_FOREX_SYMBOLS
 from app.core.logging import logger
 from app.schemas.indicators import IndicatorAnalysisResponse
 from app.schemas.liquidity import AdvancedStructureAnalysisResponse
 from app.schemas.structure import MultiTimeframeStructureResponse
+from app.services.market_data.symbols import UnknownSymbolError, normalize_symbol
 from app.services.strategies.base import BaseStrategy, StrategyResult
 
 
@@ -34,17 +36,40 @@ class StrategyManager:
     def __init__(
         self,
         strategies: Optional[List[BaseStrategy]] = None,
+        enabled_symbols: Optional[Sequence[str]] = None,
+        disabled_symbols: Optional[Sequence[str]] = None,
     ) -> None:
         if strategies is not None:
             self.strategies: List[BaseStrategy] = strategies
         else:
             # Lazy imports to avoid circular dependency:
             # strategy_manager -> smc_strategy -> signals.evaluators -> signals.__init__ -> confluence_engine -> strategy_manager
-            from app.core.config import settings
             from app.services.strategies.smc_strategy import SMCStrategy
-            self.strategies = [
-                SMCStrategy(allow_short=settings.SMC_ALLOW_SHORT),
-            ]
+
+            self.strategies = [SMCStrategy()]
+        # Live SMC scanner lock: XAU/USD only; EUR/USD and USD/JPY archived.
+        self.enabled_symbols: FrozenSet[str] = frozenset(
+            self._canonical(s) for s in (enabled_symbols if enabled_symbols is not None else ACTIVE_SYMBOLS)
+        )
+        self.disabled_symbols: FrozenSet[str] = frozenset(
+            self._canonical(s) for s in (disabled_symbols if disabled_symbols is not None else ARCHIVED_FOREX_SYMBOLS)
+        )
+
+    @staticmethod
+    def _canonical(symbol: str) -> str:
+        try:
+            return normalize_symbol(symbol)
+        except UnknownSymbolError:
+            return str(symbol or "").strip().upper().replace("%2F", "/")
+
+    def is_symbol_enabled(self, symbol: str) -> bool:
+        """Return True only when ``symbol`` is active and not archived."""
+        canonical = self._canonical(symbol)
+        if canonical in self.disabled_symbols:
+            return False
+        if self.enabled_symbols and canonical not in self.enabled_symbols:
+            return False
+        return True
 
 
     def register(self, strategy: BaseStrategy) -> None:
@@ -62,6 +87,7 @@ class StrategyManager:
         mtf: Optional[MultiTimeframeStructureResponse] = None,
         candles_15m: Optional[Sequence[Any]] = None,
         htf_trend: Optional[str] = None,
+        allow_disabled_symbols: bool = False,
         **kwargs: Any,
     ) -> List[StrategyResult]:
         """Execute every registered strategy and return the list of results.
@@ -69,6 +95,13 @@ class StrategyManager:
         Strategies that raise exceptions are logged and skipped so a single
         broken strategy cannot take down the entire signal pipeline.
         """
+        if not allow_disabled_symbols and not self.is_symbol_enabled(symbol):
+            logger.info(
+                f"StrategyManager: '{symbol}' is disabled/archived for live SMC scanning "
+                f"(active: {sorted(self.enabled_symbols)})."
+            )
+            return []
+
         results: List[StrategyResult] = []
 
         # Determine HTF trend context if not passed

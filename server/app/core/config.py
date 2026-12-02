@@ -6,8 +6,12 @@ from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 import json
 
-# Centralized single source of truth for active traded instruments
+# Centralized single source of truth for active traded instruments.
+# EUR/USD and USD/JPY failed multi-asset Track 1 validation (negative/flat
+# expectancy) and are explicitly disabled for live SMC scanning & execution.
+# Multi-asset pip/sizing infrastructure remains preserved in asset_config.py.
 ACTIVE_SYMBOLS: List[str] = ["XAU/USD"]
+ARCHIVED_FOREX_SYMBOLS: List[str] = ["EUR/USD", "USD/JPY"]
 
 
 class Settings(BaseSettings):
@@ -28,6 +32,7 @@ class Settings(BaseSettings):
 
     # Market Instruments and Timeframes (Strict Single-Asset: ACTIVE_SYMBOLS)
     SUPPORTED_SYMBOLS: List[str] = list(ACTIVE_SYMBOLS)
+    DISABLED_LIVE_SYMBOLS: List[str] = list(ARCHIVED_FOREX_SYMBOLS)
     SUPPORTED_TIMEFRAMES: List[str] = ["15m", "1h", "4h"]
 
     # Market Structure & Analysis Strategy Config (Milestones 2-6)
@@ -224,6 +229,13 @@ class Settings(BaseSettings):
     )
     ALPHA_VANTAGE_API_KEY: Optional[str] = None
     NEWS_API_KEY: Optional[str] = None
+    ALPACA_API_KEY: Optional[str] = None
+    ALPACA_SECRET_KEY: Optional[str] = None
+    ALPACA_BASE_URL: Optional[str] = None
+    CAPITAL_COM_API_KEY: Optional[str] = None
+    CAPITAL_COM_EMAIL: Optional[str] = None
+    CAPITAL_COM_PASSWORD: Optional[str] = None
+    CAPITAL_COM_BASE_URL: str = "https://api-capital.backend-capital.com"
 
     @property
     def TWELVEDATA_API_KEY(self) -> Optional[str]:
@@ -337,8 +349,17 @@ class Settings(BaseSettings):
     @field_validator("SUPPORTED_SYMBOLS", mode="after")
     @classmethod
     def quarantine_unsupported_symbols(cls, value: List[str]) -> List[str]:
-        # Strict single-asset gold enforcement: strictly allow active symbols
-        filtered = [s for s in value if s in ACTIVE_SYMBOLS]
+        # Strict single-asset gold enforcement: explicitly drop archived Forex
+        # pairs (EUR/USD, USD/JPY) and any non-active symbol.
+        archived_compact = {s.replace("/", "").upper() for s in ARCHIVED_FOREX_SYMBOLS}
+        active_compact = {s.replace("/", "").upper(): s for s in ACTIVE_SYMBOLS}
+        filtered: List[str] = []
+        for s in value:
+            compact = str(s).strip().upper().replace("/", "")
+            if compact in archived_compact:
+                continue
+            if compact in active_compact and active_compact[compact] not in filtered:
+                filtered.append(active_compact[compact])
         return filtered if filtered else list(ACTIVE_SYMBOLS)
 
 
