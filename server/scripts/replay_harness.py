@@ -10,7 +10,7 @@ from pathlib import Path
 import csv
 import random
 import sqlite3
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.schemas.candle import CandleCreate
 from app.services.market_data.calendar import filter_open_market_candles, is_market_open
@@ -67,27 +67,32 @@ def _parse_ts(raw: str) -> datetime:
 # ---------------------------------------------------------------------------
 def build_timeframe_series(
     bars_15m: Sequence[CandleCreate],
+    market_open: Optional[Callable[[datetime], bool]] = None,
 ) -> Tuple[List[CandleCreate], List[datetime], List[CandleCreate], List[datetime]]:
     """Resample 1h and 4h using the production resampler and precompute close times."""
-    c1h = resample_ohlc(list(bars_15m), "1h", calendar_aware=True)
-    c4h = resample_ohlc(list(bars_15m), "4h", calendar_aware=True)
+    c1h = resample_ohlc(list(bars_15m), "1h", calendar_aware=True, market_open=market_open)
+    c4h = resample_ohlc(list(bars_15m), "4h", calendar_aware=True, market_open=market_open)
     c1h_close = [c.timestamp + TF_1H for c in c1h]
     c4h_close = [c.timestamp + TF_4H for c in c4h]
     return c1h, c1h_close, c4h, c4h_close
 
 
-def assign_session_ids(bars: Sequence[CandleCreate]) -> List[int]:
+def assign_session_ids(
+    bars: Sequence[CandleCreate],
+    market_open: Optional[Callable[[datetime], bool]] = None,
+) -> List[int]:
     """Tag each bar with a trading-session id (Baseline v1, U-6).
 
     A new session begins when the immediately preceding 15m slot was outside
-    market hours (weekend close or the 17:00-18:00 NY maintenance break).
-    Bars from the calendar-filtered series are assumed already open.
+    market hours (weekend close or the weekday maintenance break). Bars from
+    the calendar-filtered series are assumed already open.
     """
+    session_open = market_open or is_market_open
     ids: List[int] = []
     current = 0
     previous: Optional[datetime] = None
     for bar in bars:
-        if previous is not None and not is_market_open(bar.timestamp - TF_15M):
+        if previous is not None and not session_open(bar.timestamp - TF_15M):
             current += 1
         ids.append(current)
         previous = bar.timestamp

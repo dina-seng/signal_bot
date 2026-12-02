@@ -1,4 +1,4 @@
-"""Unit tests for Risk Management, Multi-Pillar Scoring, and Signal Generation."""
+﻿"""Unit tests for Risk Management, Multi-Pillar Scoring, and Signal Generation."""
 
 from datetime import datetime, timezone
 import pytest
@@ -26,10 +26,16 @@ from app.services.signals.signal_generator import SignalGenerator
 
 
 def test_risk_manager_buy_and_sell_calculations():
-    """Test RiskEngine SL, TP1, TP2, R:R, and lot sizing."""
+    """Test RiskEngine SL, TP1, TP2, R:R, and lot sizing on EUR/USD.
+
+    Updated for the pip-based ASSET_CONFIG rule: EUR/USD structural stops are
+    capped at ``max_sl_pips = 25``. A structural level beyond that cap falls
+    back to the ATR stop instead of being honoured (the old 100-pip cap).
+    """
     rm = RiskEngine()
 
-    # 1. BUY Test
+    # 1. BUY: a 40-pip structural support (1.0960) exceeds the 25-pip cap, so
+    # the engine falls back to 1.5 x ATR = 30 pips (1.0970).
     risk_buy = rm.calculate_trade_risk(
         symbol="EUR/USD",
         direction=SignalDirection.BUY,
@@ -41,16 +47,31 @@ def test_risk_manager_buy_and_sell_calculations():
         min_rr=2.0,
     )
     assert risk_buy.entry_price == 1.1000
-    assert risk_buy.stop_loss == 1.0950
-    assert risk_buy.take_profit_1 == 1.1100
-    assert risk_buy.take_profit_2 == 1.1150
-    assert risk_buy.risk_pips == 50.0
-    assert risk_buy.reward_pips_tp1 == 100.0
+    assert risk_buy.stop_loss == 1.0970
+    assert risk_buy.take_profit_1 == 1.1060
+    assert risk_buy.take_profit_2 == 1.1090
+    assert risk_buy.risk_pips == 30.0
+    assert risk_buy.reward_pips_tp1 == 60.0
     assert risk_buy.risk_reward_tp1 == 2.0
     assert risk_buy.risk_amount_usd == 50.0
-    assert risk_buy.suggested_lot_size == 0.10
+    assert risk_buy.suggested_lot_size == 0.166
 
-    # 2. SELL Test
+    # 2. BUY inside the cap: a 20-pip structural support is honoured.
+    risk_buy_inside = rm.calculate_trade_risk(
+        symbol="EUR/USD",
+        direction=SignalDirection.BUY,
+        entry_price=1.1000,
+        atr_value=0.0002,
+        key_support_low=1.0980,
+        account_balance=10000.0,
+        risk_percent=0.5,
+        min_rr=2.0,
+    )
+    assert risk_buy_inside.stop_loss == 1.0979  # support - 0.5*ATR
+    assert risk_buy_inside.risk_pips == pytest.approx(21.0)
+
+    # 3. SELL: a 40-pip structural resistance (1.1040) exceeds the 25-pip cap,
+    # so the engine falls back to 1.5 x ATR = 30 pips (1.1030).
     risk_sell = rm.calculate_trade_risk(
         symbol="EUR/USD",
         direction=SignalDirection.SELL,
@@ -61,13 +82,13 @@ def test_risk_manager_buy_and_sell_calculations():
         risk_percent=0.5,
     )
     assert risk_sell.entry_price == 1.1000
-    assert risk_sell.stop_loss == 1.1050
+    assert risk_sell.stop_loss == 1.1030
     # Default full-3R mode: both targets at 3R (legacy 2R/3R is opt-in via
     # PARTIAL_CLOSE_AT_TP1 / explicit min_rr).
-    assert risk_sell.take_profit_1 == 1.0850
-    assert risk_sell.take_profit_2 == 1.0850
+    assert risk_sell.take_profit_1 == 1.0910
+    assert risk_sell.take_profit_2 == 1.0910
     assert risk_sell.risk_reward_tp1 == 3.0
-    assert risk_sell.suggested_lot_size == 0.10
+    assert risk_sell.suggested_lot_size == 0.166
 
 
 def test_scoring_engine_high_confluence_buy():
@@ -436,8 +457,12 @@ def test_confluence_engine_evaluate_dict():
 
 
 def test_path_validator_advisory_warning_keeps_signal_qualified():
-    """Ensure that a setup encountering a path obstacle with projected R:R < 1.0
-    still returns a valid, qualified signal accompanied by the Path Advisory warning.
+    """A path obstacle with projected R:R >= 1.0 must NOT demote the signal.
+
+    The signal stays BUY/ACTIVE/qualified, keeps its full 1:3 target beyond the
+    obstacle, and carries the Path Advisory warning. (The stricter
+    projected-R:R < 1.0 case is a hard PATH_BLOCK_REJECTION gate covered by
+    ``test_risk_engine_hardening.test_path_block_rejects_obstacle_but_keeps_liquidity_magnet``.)
     """
     from unittest.mock import MagicMock
     from app.schemas.liquidity import SupportResistanceZone, ZoneType
@@ -459,7 +484,8 @@ def test_path_validator_advisory_warning_keeps_signal_qualified():
     indicator_mock.active_fvgs = []
 
     # Mock structure analysis: confirmed 1h swing low at 1.0960 (40 pips below
-    # entry). The entry-timeframe SL sits on it and TP is exactly 1:3 = 1.1120.
+    # entry). This call passes no 15m candles, so the RiskEngine uses its
+    # asset-correct fixed gap (the 15-pip floor): SL = 1.0985, TP = 1:3 = 1.1045.
     from app.schemas.structure import SwingPoint, SwingType
     structure_mock = MagicMock()
     structure_mock.base_structure.key_support = 1.0960
@@ -474,18 +500,38 @@ def test_path_validator_advisory_warning_keeps_signal_qualified():
     )]
     structure_mock.liquidity_pools = []
 
-    # Place a FRESH RESISTANCE zone at 1.1025 (25 pips from entry)
-    # Front-run TP1 = 1.1025 - 2 pips = 1.1023 (23 pips reward vs ~45 pips risk -> projected R:R ~ 0.51 < 1.0)
+    # Place a FRESH RESISTANCE zone at 1.1050 (50 pips from entry). With the
+    # 25-pip structural stop the front-run target (1.1048) is ~48 pips away, so
+    # projected obstacle R:R ~= 1.9 >= 1.0: advisory only, not a hard block.
     res_zone = SupportResistanceZone(
         zone_type=ZoneType.RESISTANCE,
-        price_low=1.1020,
-        price_high=1.1030,
-        center_price=1.1025,
+        price_low=1.1045,
+        price_high=1.1055,
+        center_price=1.1050,
         touch_count=3,
         strength=0.85,
         is_fresh=True,
     )
     structure_mock.sr_zones = [res_zone]
+
+    # Real 15m candles so resolve_levels uses the structural swing (not the
+    # fixed-gap fallback). A 25-pip swing is exactly the EUR/USD cap.
+    from app.schemas.candle import CandleBase
+    from datetime import timedelta
+    candles_15m = [
+        CandleBase(
+            symbol="EUR/USD",
+            timeframe="15m",
+            timestamp=now - timedelta(minutes=15 * (40 - i)),
+            open=1.1000,
+            high=1.1002,
+            low=1.0970 if i == 20 else 1.0980,
+            close=1.1000,
+            volume=100.0,
+            is_closed=True,
+        )
+        for i in range(40)
+    ]
 
     score_breakdown = ScoreBreakdown(
         structure_score=28.0,
@@ -512,6 +558,7 @@ def test_path_validator_advisory_warning_keeps_signal_qualified():
         structure_analysis=structure_mock,
         account_balance=10000.0,
         risk_percent=0.5,
+        candles_15m=candles_15m,
     )
 
     # 1. Signal MUST remain qualified and BUY direction (NOT demoted to WAIT)
@@ -523,18 +570,18 @@ def test_path_validator_advisory_warning_keeps_signal_qualified():
     # 2. Risk parameters must retain original TP1/TP2 targets without collapsing into barrier
     assert signal_resp.risk_parameters is not None
     assert signal_resp.take_profit_1 is not None
-    # Original TP1 must be >= 1.1080 (not collapsed to 1.1023)
-    assert signal_resp.take_profit_1 > 1.1050
+    # Original TP1 must stay beyond the obstacle (not collapsed to just in
+    # front of it) while respecting the 25-pip structural geometry (TP = 1.1075).
+    assert signal_resp.take_profit_1 > res_zone.center_price
     assert signal_resp.risk_reward >= 2.0
 
     # 3. Path Advisory warning must be attached
     assert len(signal_resp.warnings) > 0
     advisory_warning = signal_resp.warnings[0]
     assert "⚠️ Path Advisory:" in advisory_warning
-    assert "Nearest Obstacle: Resistance Zone (85% strength) at 1.10250" in advisory_warning
+    assert "Nearest Obstacle: Resistance Zone (85% strength) at 1.10500" in advisory_warning
     assert "Projected Obstacle R:R:" in advisory_warning
     assert "Total Path Barriers: 1" in advisory_warning
-    assert "Manual management recommended" in advisory_warning
 
     # Check advisory is also present in reasons
     assert any("⚠️ Path Advisory:" in r for r in signal_resp.reasons)
@@ -547,7 +594,7 @@ def test_path_validator_advisory_warning_keeps_signal_qualified():
     assert "TRADE REJECTED" not in telegram_alert
     assert "STRONG BUY" in telegram_alert
     assert "⚠️ *Path Advisory:*" in telegram_alert
-    assert "Resistance Zone (85% strength) at 1.10250" in telegram_alert
+    assert "Resistance Zone (85% strength) at 1.10500" in telegram_alert
 
 
 def test_risk_manager_gold_structural_distance():
@@ -606,8 +653,9 @@ def test_risk_manager_gold_structural_distance():
     )
     assert params_gold_sell.stop_loss == 2016.00
 
-    # 4. Standard FX (EUR/USD) still capped at 100 pips
-    # Entry: 1.1000, Support: 1.0850 (150 pips > 100 pips) -> Falls back to ATR
+    # 4. Standard FX (EUR/USD): STRUCTURAL distance is capped in its own pips
+    # (25) per ASSET_CONFIG, so a 150-pip structural level falls back to ATR.
+    # The ATR fallback then uses its wider volatility-scaled safety cap.
     atr_fx = 0.0010
     params_fx = rm.calculate_trade_risk(
         symbol="EUR/USD",
@@ -619,6 +667,19 @@ def test_risk_manager_gold_structural_distance():
         risk_percent=0.5,
     )
     assert params_fx.stop_loss == round(1.1000 - (atr_fx * 1.5), 5)
+    assert params_fx.risk_pips == pytest.approx(15.0)
+
+    # A structural level inside the 25-pip cap is honoured as-is.
+    params_fx_inside = rm.calculate_trade_risk(
+        symbol="EUR/USD",
+        direction=SignalDirection.BUY,
+        entry_price=1.1000,
+        atr_value=0.0002,
+        key_support_low=1.0990,  # 10 pips
+        account_balance=10000.0,
+        risk_percent=0.5,
+    )
+    assert params_fx_inside.stop_loss == round(1.0990 - 0.0001, 5)
 
 
 # =============================================================================
@@ -759,3 +820,4 @@ def test_deterministic_fingerprint_uses_closed_candle_timestamp():
         strategy_name="Trend Sniper",
     )
     assert fp1 != fp3
+

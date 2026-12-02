@@ -13,7 +13,7 @@ HARD RULES:
 import asyncio
 from datetime import date, datetime, timedelta, timezone
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence
 import httpx
 from sqlalchemy.orm import Session
 
@@ -148,6 +148,7 @@ class TwelveDataProvider(BaseMarketDataProvider):
         http_client: Optional[httpx.AsyncClient] = None,
         session_factory: Optional[Callable[[], Session]] = None,
         rate_limiter: Optional[TokenBucketRateLimiter] = None,
+        symbol_whitelist: Optional[Sequence[str]] = None,
     ):
         self.api_key = api_key or getattr(settings, "TWELVE_DATA_API_KEY", None)
         self.base_url = "https://api.twelvedata.com"
@@ -156,6 +157,12 @@ class TwelveDataProvider(BaseMarketDataProvider):
         self.session_factory = session_factory or SessionLocal
         self.rate_limiter = rate_limiter or GLOBAL_RATE_LIMITER
         self.rejected_rows_count: int = 0
+        # Live production is intentionally gold-only. Research/backtest callers
+        # may opt in to other registered instruments explicitly; the default
+        # guard is unchanged so nothing can silently start trading FX.
+        self.symbol_whitelist: List[str] = [
+            normalize_symbol(s) for s in (symbol_whitelist or self.SUPPORTED_SYMBOLS)
+        ]
 
     def _map_timeframe(self, timeframe: str) -> str:
         return self.INTERVAL_MAP.get(timeframe.lower(), timeframe)
@@ -163,9 +170,18 @@ class TwelveDataProvider(BaseMarketDataProvider):
     def is_symbol_supported(self, symbol: str) -> bool:
         try:
             canonical = normalize_symbol(symbol)
-            return canonical in ("XAU/USD", "XAUUSD")
         except UnknownSymbolError:
             return False
+        return canonical in self.symbol_whitelist
+
+    def _require_supported(self, symbol: str) -> str:
+        canonical = normalize_symbol(symbol)
+        if canonical not in self.symbol_whitelist:
+            raise ValueError(
+                f"TwelveDataProvider is not configured for '{symbol}'. "
+                f"Allowed: {self.symbol_whitelist}"
+            )
+        return canonical
 
     async def _execute_request_with_retry(self, url: str, params: dict) -> dict:
         """Execute request with rate limiting, daily budget tracking, and 429 retry logic."""
@@ -251,19 +267,19 @@ class TwelveDataProvider(BaseMarketDataProvider):
         drop_unclosed: bool = True,
     ) -> List[CandleCreate]:
         """Fetch historical candles from Twelve Data.
-        
-        Hard Rule: Only XAU/USD. Validates OHLC invariants and drops forming bars by timestamp.
+
+        Validates OHLC invariants and drops forming bars by timestamp. By
+        default only XAU/USD is allowed (live production guard); research
+        callers may pass ``symbol_whitelist`` to the constructor.
         """
-        canonical = normalize_symbol(symbol)
-        if canonical != "XAU/USD":
-            raise ValueError(f"TwelveDataProvider only supports 'XAU/USD'. Requested: '{symbol}'")
+        canonical = self._require_supported(symbol)
 
         interval = self._map_timeframe(timeframe)
         url = f"{self.base_url}/time_series"
         fetch_limit = limit + 1 if drop_unclosed else limit
 
         params = {
-            "symbol": "XAU/USD",
+            "symbol": get_provider_symbol(canonical, "twelvedata"),
             "interval": interval,
             "outputsize": min(fetch_limit, 5000),
             "timezone": "UTC",
@@ -347,21 +363,22 @@ class TwelveDataProvider(BaseMarketDataProvider):
         return await self.fetch_candles(symbol, timeframe, limit=count, drop_unclosed=True)
 
     async def fetch_quote(self, symbol: str) -> Optional[QuoteResponse]:
-        """Fetch live quote for XAU/USD from Twelve Data."""
-        canonical = normalize_symbol(symbol)
-        if canonical != "XAU/USD":
-            raise ValueError(f"TwelveDataProvider only supports 'XAU/USD'. Requested: '{symbol}'")
+        """Fetch a live quote from Twelve Data."""
+        canonical = self._require_supported(symbol)
 
         url = f"{self.base_url}/quote"
         params = {
-            "symbol": "XAU/USD",
+            "symbol": get_provider_symbol(canonical, "twelvedata"),
             "apikey": self.api_key,
         }
 
         data = await self._execute_request_with_retry(url, params)
+        provider_symbol = get_provider_symbol(canonical, "twelvedata")
         echoed_sym = data.get("symbol")
-        if echoed_sym and echoed_sym.replace("/", "") != "XAUUSD":
-            raise TwelveDataError(f"Echoed symbol mismatch: expected XAU/USD, got {echoed_sym}")
+        if echoed_sym and echoed_sym.replace("/", "").upper() != provider_symbol.replace("/", "").upper():
+            raise TwelveDataError(
+                f"Echoed symbol mismatch: expected {provider_symbol}, got {echoed_sym}"
+            )
 
         price_str = data.get("close") or data.get("price")
         if price_str and float(price_str) > 0:
@@ -389,7 +406,7 @@ class TwelveDataProvider(BaseMarketDataProvider):
                 fetched_at=now_utc,
                 source="twelvedata",
                 provider="twelvedata",
-                provider_symbol="XAU/USD",
+                provider_symbol=provider_symbol,
                 age_seconds=round(age_sec, 2),
                 is_stale=False,
                 degraded=False,

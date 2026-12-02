@@ -1,4 +1,4 @@
-"""Risk Engine — the single SL/TP actor.
+﻿"""Risk Engine — the single SL/TP actor.
 
 Strict separation of concerns:
 
@@ -29,6 +29,7 @@ from app.services.market_data.symbols import (
     get_instrument_spec,
     normalize_symbol,
 )
+from app.services.signals.asset_config import get_asset_config
 from app.services.structure.swing_detector import SwingDetector
 
 
@@ -83,11 +84,19 @@ class RiskEngine:
             rr_multiple if rr_multiple is not None else float(settings.MIN_RR_TP1)
         )
         self._spec = broker_spec or get_broker_spec(settings.BROKER_SPEC)
+        # Broker profile used for lot flooring. When the caller did not pin one,
+        # the per-symbol class default is applied in ``_spec_for`` so FX is not
+        # floored against the 100-unit gold contract.
+        self._broker_spec_arg = broker_spec
         self._explicit_lot = lot_size is not None
         self.lot_size = (
             lot_size if lot_size is not None else float(self._spec.min_lot)
         )
-        # Fixed price-unit gap used only when no valid 15m swing exists.
+        # Fixed price-unit gap used only when no valid 15m swing exists. When
+        # the caller does not supply one, the asset's pip floor is used so a
+        # forex stop is not silently XAU-scaled (10.0 price units on EUR/USD
+        # would be 100,000 pips and always clamp to the cap).
+        self._explicit_gap = gap is not None
         self.gap = gap if gap is not None else 10.0
         self.swing_lookback = (
             swing_lookback if swing_lookback is not None else settings.SWING_LOOKBACK
@@ -97,6 +106,23 @@ class RiskEngine:
     @staticmethod
     def _direction_value(direction: Any) -> str:
         return str(getattr(direction, "value", direction)).upper().strip()
+
+    def _spec_for(self, symbol: str):
+        """Resolve the broker profile for ``symbol``.
+
+        An explicitly injected profile always wins (tests and research pin
+        one). Otherwise the symbol-class default is used, keeping gold on its
+        frozen profile while FX sizes against a 100,000-unit contract.
+        """
+        from app.services.paper_trading.broker_spec import get_broker_spec
+
+        if self._broker_spec_arg is not None:
+            return self._spec
+        try:
+            canonical = normalize_symbol(symbol)
+        except UnknownSymbolError:
+            canonical = str(symbol or "").upper()
+        return get_broker_spec(symbol=canonical)
 
     @staticmethod
     def get_pip_size(symbol: str) -> float:
@@ -141,15 +167,14 @@ class RiskEngine:
 
     @staticmethod
     def _sl_distance_bounds(symbol: str) -> tuple[float, float]:
-        """Minimum / maximum stop distance in price units for this instrument."""
-        pip_size = RiskEngine.get_pip_size(symbol)
-        try:
-            canonical = normalize_symbol(symbol)
-        except UnknownSymbolError:
-            canonical = str(symbol or "").upper()
-        if canonical == "XAU/USD":
-            return MIN_SL_POINTS, 25.0
-        return 15.0 * pip_size, 100.0 * pip_size
+        """Minimum / maximum stop distance in PRICE UNITS for this instrument.
+
+        Sourced from :data:`ASSET_CONFIG` (pip-denominated), so the gold
+        behaviour is unchanged while EUR/USD and USD/JPY get their own 15/25
+        pip floor and cap instead of the gold-scaled defaults.
+        """
+        config = get_asset_config(symbol)
+        return config.min_sl_distance, config.max_sl_distance
 
     @staticmethod
     def apply_min_sl_buffer(
@@ -158,34 +183,35 @@ class RiskEngine:
         stop_loss: float,
         symbol: str = "XAU/USD",
     ) -> tuple[float, float, bool]:
-        """Widen a too-close XAU/USD stop to exactly ``MIN_SL_POINTS`` away.
+        """Widen a too-close structural stop to the asset's pip-based floor.
 
         Single source of truth for the "tight stop" fix: used by
-        ``resolve_levels`` and by execution so no path can persist a 1-point
-        suicide stop. Returns ``(final_sl, final_distance, was_widened)``.
-        Instruments whose floor is not the point-based XAU floor are returned
-        unchanged.
+        ``resolve_levels`` and by execution so no path can persist a
+        sub-floor stop. Returns ``(final_sl, final_distance, was_widened)``.
         """
-        min_dist, _ = RiskEngine._sl_distance_bounds(symbol)
-        if min_dist != MIN_SL_POINTS:
-            return round(float(stop_loss), 5), abs(float(entry_price) - float(stop_loss)), False
+        config = get_asset_config(symbol)
+        min_dist = config.min_sl_distance
 
         side = RiskEngine._direction_value(direction)
         entry = round(float(entry_price), 5)
         original_sl = float(stop_loss)
         distance = abs(entry - original_sl)
-        if distance >= MIN_SL_POINTS:
+        if distance >= min_dist:
             return round(original_sl, 5), round(distance, 5), False
 
-        sl = round(
-            entry - MIN_SL_POINTS if side == "BUY" else entry + MIN_SL_POINTS, 5
-        )
+        sl = round(entry - min_dist if side == "BUY" else entry + min_dist, 5)
+        # Gold keeps its established "points" wording (20 price points); FX
+        # reports pips, which is what its traders read.
+        if config.symbol == "XAU/USD":
+            unit = f"{min_dist:g} points"
+        else:
+            unit = f"{config.min_sl_pips:g} pips ({min_dist:g} price units)"
         logger.warning(
-            f"SL widened to minimum buffer of {MIN_SL_POINTS:g} points: "
-            f"{symbol} {side} structural SL {original_sl:.5f} was "
-            f"{distance:.2f} points from entry {entry:.5f}."
+            f"SL widened to minimum buffer of {unit}: {symbol} {side} "
+            f"structural SL {original_sl:.5f} was {distance:.5f} from "
+            f"entry {entry:.5f}."
         )
-        return sl, MIN_SL_POINTS, True
+        return sl, round(min_dist, 5), True
 
     def calculate_trade_risk(
         self,
@@ -214,25 +240,37 @@ class RiskEngine:
         except UnknownSymbolError:
             canonical = symbol.upper()
 
+        # Structural SL cap: the per-asset pip configuration (ASSET_CONFIG) is
+        # the rule for STRUCTURAL levels. The ATR fallback used when structure
+        # is absent/invalid is a different regime and keeps its wider,
+        # volatility-scaled safety cap. Gold keeps its historical 2500-pip
+        # structural cap.
+        asset = get_asset_config(canonical)
+        max_structural_distance = asset.max_sl_distance
         if canonical == "XAU/USD":
-            max_sl_pips = 2500.0
+            max_atr_fallback_distance = 2500.0 * pip_size
         elif canonical == "USD/JPY":
-            max_sl_pips = 120.0
+            max_atr_fallback_distance = 120.0 * pip_size
         else:
-            max_sl_pips = 100.0
-        max_structural_distance = max_sl_pips * pip_size
+            max_atr_fallback_distance = 100.0 * pip_size
 
         if direction == SignalDirection.BUY:
             if key_support_low is not None and key_support_low < entry_price:
                 if (entry_price - key_support_low) > max_structural_distance:
                     logger.warning("Structural support too far; falling back to ATR-based SL.")
                     stop_loss = entry_price - (effective_atr * 1.5)
+                    fallback = True
                 else:
                     stop_loss = key_support_low - (effective_atr * 0.5)
+                    fallback = False
             else:
                 stop_loss = entry_price - (effective_atr * 1.5)
+                fallback = True
             if stop_loss >= entry_price:
                 stop_loss = entry_price - (effective_atr * 1.5)
+                fallback = True
+            if fallback and (entry_price - stop_loss) > max_atr_fallback_distance:
+                stop_loss = entry_price - max_atr_fallback_distance
             risk_price = entry_price - stop_loss
             tp1 = entry_price + (risk_price * req_rr_tp1)
             tp2 = entry_price + (risk_price * req_rr_tp2)
@@ -241,12 +279,18 @@ class RiskEngine:
                 if (key_resistance_high - entry_price) > max_structural_distance:
                     logger.warning("Structural resistance too far; falling back to ATR-based SL.")
                     stop_loss = entry_price + (effective_atr * 1.5)
+                    fallback = True
                 else:
                     stop_loss = key_resistance_high + (effective_atr * 0.5)
+                    fallback = False
             else:
                 stop_loss = entry_price + (effective_atr * 1.5)
+                fallback = True
             if stop_loss <= entry_price:
                 stop_loss = entry_price + (effective_atr * 1.5)
+                fallback = True
+            if fallback and (stop_loss - entry_price) > max_atr_fallback_distance:
+                stop_loss = entry_price + max_atr_fallback_distance
             risk_price = stop_loss - entry_price
             tp1 = entry_price - (risk_price * req_rr_tp1)
             tp2 = entry_price - (risk_price * req_rr_tp2)
@@ -260,13 +304,13 @@ class RiskEngine:
         from app.services.paper_trading.broker_spec import get_broker_spec
 
         risk_amount_usd = round(balance * (risk_pct / 100.0), 2)
-        pip_val = self.get_pip_value_per_lot(symbol)
-        spec = get_broker_spec(settings.BROKER_SPEC)
-        contract = (
-            Decimal(str(spec.contract_size))
-            if canonical == "XAU/USD"
-            else Decimal(str(pip_val / pip_size))
-        )
+        spec = self._spec_for(symbol)
+        # The contract that converts a price move into USD must match the
+        # broker profile actually used for lot flooring. The old
+        # ``pip_val / pip_size`` shortcut gives 1,000 units for USD/JPY
+        # (10 / 0.01) while its broker profile is 100,000, understating risk
+        # by 100x. ``_contract_size`` is the single source of truth.
+        contract = Decimal(str(self._contract_size(symbol)))
         raw_lots = (
             Decimal(str(risk_amount_usd)) / (Decimal(str(risk_price)) * contract)
             if risk_price > 0
@@ -301,9 +345,9 @@ class RiskEngine:
         try:
             canonical = normalize_symbol(symbol)
         except UnknownSymbolError:
-            return float(self._spec.contract_size)
+            return float(self._spec_for(symbol).contract_size)
         if canonical == "XAU/USD":
-            return float(self._spec.contract_size)
+            return float(self._spec_for(symbol).contract_size)
         from app.services.market_data.symbols import get_instrument_spec
         return float(get_instrument_spec(canonical).contract_size)
 
@@ -334,8 +378,15 @@ class RiskEngine:
             raise ValueError("Risk Engine requires a positive entry price.")
 
         # Keep the fixed gap from producing a non-positive price on low-priced
-        # instruments (the 10-unit default is XAU-scaled).
-        effective_gap = min(self.gap, entry * 0.01)
+        # instruments (the 10-unit default is XAU-scaled). An implicit gap is
+        # the asset's pip floor, so it is instrument-correct. Gold keeps its
+        # explicit 10-price-unit default, which the floor then widens (and the
+        # widening is reported); FX needs no such repair.
+        base_gap = self.gap if self._explicit_gap else self._sl_distance_bounds(symbol)[0]
+        gap_widened_by_floor = bool(
+            not self._explicit_gap and self._sl_distance_bounds(symbol)[0] > self.gap
+        )
+        effective_gap = min(base_gap, entry * 0.01)
 
         tf = str(timeframe or "15m").lower().strip()
         if tf != "15m":
@@ -368,7 +419,7 @@ class RiskEngine:
                 else round(entry - effective_gap, 5)
             )
             if structural_sl is None:
-                source = f"{tf}_fixed_gap_{self.gap:g}"
+                source = f"{tf}_fixed_gap_{base_gap:g}"
         else:
             candidates = [
                 float(s.price)
@@ -384,7 +435,7 @@ class RiskEngine:
                 else round(entry + effective_gap, 5)
             )
             if structural_sl is None:
-                source = f"{tf}_fixed_gap_{self.gap:g}"
+                source = f"{tf}_fixed_gap_{base_gap:g}"
 
         # Apply the minimum SL buffer (Option A: widen, never reject) plus the
         # per-instrument floor / maximum cap in price units.
@@ -392,6 +443,10 @@ class RiskEngine:
         stop_loss, sl_distance, widened = self.apply_min_sl_buffer(
             side, entry, candidate_sl, symbol=symbol
         )
+        if not self._explicit_gap and structural_sl is None:
+            # Implicit gap == the asset's floor for FX, so the buffer above is a
+            # no-op; gold's 10-point default really is widened by the floor.
+            widened = widened or gap_widened_by_floor
         if widened:
             source += "_min_floor"
         elif sl_distance < min_dist:
@@ -419,13 +474,14 @@ class RiskEngine:
         )
         budget = round(float(balance) * (float(rpct) / 100.0), 2) if balance is not None else 0.0
         contract = self._contract_size(symbol)
+        spec = self._spec_for(symbol)
         raw_lots = (
             budget / (sl_distance * contract) if sl_distance > 0 and contract > 0 else 0.0
         )
-        floored_lots = float(self._spec.floor_lots(Decimal(str(raw_lots))))
-        executable_lots = max(float(self._spec.min_lot), floored_lots)
+        floored_lots = float(spec.floor_lots(Decimal(str(raw_lots))))
+        executable_lots = max(float(spec.min_lot), floored_lots)
         lot_size = self.lot_size if self._explicit_lot else executable_lots
-        min_lot_risk = round(float(self._spec.min_lot) * contract * sl_distance, 2)
+        min_lot_risk = round(float(spec.min_lot) * contract * sl_distance, 2)
 
         return RiskLevels(
             symbol=symbol,
@@ -448,3 +504,4 @@ class RiskEngine:
             structural_sl=round(raw_structural_sl, 5),
             sl_widened=widened,
         )
+

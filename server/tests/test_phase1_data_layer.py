@@ -46,7 +46,7 @@ async def test_twelvedata_provider_rejects_non_xauusd():
     assert prov.is_symbol_supported("XAU/USD") is True
     assert prov.is_symbol_supported("EUR/USD") is False
 
-    with pytest.raises(ValueError, match="only supports 'XAU/USD'"):
+    with pytest.raises(ValueError, match="not configured for 'EUR/USD'"):
         await prov.fetch_candles("EUR/USD", "15m")
 
 
