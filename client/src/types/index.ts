@@ -2,6 +2,41 @@ export type TradeDirection = 'BUY' | 'SELL';
 
 export type PairSymbol = 'XAU/USD' | 'US100';
 
+export type AssetFilter = 'ALL' | PairSymbol;
+
+export interface OrbShadowSignal {
+  id: string;
+  symbol: 'US100' | string;
+  strategy: string;
+  mode: 'SHADOW';
+  timeframe: string;
+  date: string;
+  side: TradeDirection;
+  entry: number;
+  exit: number;
+  R: number;
+  exit_reason: string;
+}
+
+export interface OrbShadowSummary {
+  total_trades: number;
+  win_rate: number;
+  total_R: number;
+  profit_factor: number;
+}
+
+export interface OrbShadowSignalsResponse {
+  symbol: string;
+  strategy: string;
+  mode: 'SHADOW';
+  preregistered_date: string;
+  or_minutes: number;
+  target_R: number | null;
+  stop_type: string;
+  summary: OrbShadowSummary;
+  signals: OrbShadowSignal[];
+}
+
 export interface PerformanceStats {
   winRate: number; // e.g. 68.4
   winRateDelta: number; // e.g. +2.1%

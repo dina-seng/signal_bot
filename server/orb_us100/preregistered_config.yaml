@@ -1,0 +1,22 @@
+# PRE-REGISTERED 2026-12-03. Do not modify. Any change invalidates the OOS test.
+preregistered_date: "2026-12-03"
+epic: "US100"
+resolution: "MINUTE_5"
+env_default: "live"
+
+strategy:
+  or_minutes: 5
+  target_R: 3.0
+  stop_type: "range_opposite"
+  max_trades_per_day: 1
+  rearm_required: true
+  buffer_points: 0.0
+  delta: 0.0
+  atr_period: 14
+  allow_reversal: false
+  k_spread: 2.0
+  spread_points: 1.8
+  cooldown_bars_after_stop: 0
+  daily_loss_limit_R: null
+  rho_min: null
+  rho_max: null

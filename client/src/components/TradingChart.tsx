@@ -372,28 +372,36 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       let liqData: any = null;
       let structData: any = null;
 
-      try {
-        // One cached round-trip instead of four parallel GETs.
-        const snapRes = await quantViewApi.getDashboardSnapshot(selectedSymbol, selectedTimeframe);
-        rawCandles = snapRes.data.candles || [];
-        const snapLiveQuote = snapRes.data.live_quote;
-        if (snapLiveQuote && typeof snapLiveQuote.price === 'number' && snapLiveQuote.price > 0) {
-          liveQuoteRef.current = snapLiveQuote;
+      if (selectedSymbol === 'US100') {
+        const orbRes = await quantViewApi.getOrbShadowCandles(120);
+        rawCandles = orbRes.data || [];
+        setIndicatorData(null);
+        setLiquidityZones(null);
+        setStructureData(null);
+      } else {
+        try {
+          // One cached round-trip instead of four parallel GETs.
+          const snapRes = await quantViewApi.getDashboardSnapshot(selectedSymbol, selectedTimeframe);
+          rawCandles = snapRes.data.candles || [];
+          const snapLiveQuote = snapRes.data.live_quote;
+          if (snapLiveQuote && typeof snapLiveQuote.price === 'number' && snapLiveQuote.price > 0) {
+            liveQuoteRef.current = snapLiveQuote;
+          }
+          indData = snapRes.data.indicators;
+          liqData = snapRes.data.liquidity;
+          structData = snapRes.data.structure;
+        } catch {
+          const [candlesRes, indRes, liqRes, structRes] = await Promise.allSettled([
+            quantViewApi.getCandles(selectedSymbol, selectedTimeframe, 60),
+            quantViewApi.getIndicators(selectedSymbol, selectedTimeframe),
+            quantViewApi.getLiquidityZones(selectedSymbol, selectedTimeframe),
+            quantViewApi.getStructure(selectedSymbol, selectedTimeframe),
+          ]);
+          if (candlesRes.status === 'fulfilled') rawCandles = candlesRes.value.data || [];
+          if (indRes.status === 'fulfilled') indData = indRes.value.data;
+          if (liqRes.status === 'fulfilled') liqData = liqRes.value.data;
+          if (structRes.status === 'fulfilled') structData = structRes.value.data;
         }
-        indData = snapRes.data.indicators;
-        liqData = snapRes.data.liquidity;
-        structData = snapRes.data.structure;
-      } catch {
-        const [candlesRes, indRes, liqRes, structRes] = await Promise.allSettled([
-          quantViewApi.getCandles(selectedSymbol, selectedTimeframe, 60),
-          quantViewApi.getIndicators(selectedSymbol, selectedTimeframe),
-          quantViewApi.getLiquidityZones(selectedSymbol, selectedTimeframe),
-          quantViewApi.getStructure(selectedSymbol, selectedTimeframe),
-        ]);
-        if (candlesRes.status === 'fulfilled') rawCandles = candlesRes.value.data || [];
-        if (indRes.status === 'fulfilled') indData = indRes.value.data;
-        if (liqRes.status === 'fulfilled') liqData = liqRes.value.data;
-        if (structRes.status === 'fulfilled') structData = structRes.value.data;
       }
 
       if (rawCandles.length > 0) {
@@ -488,6 +496,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
   // Fast quote tick from the SAME endpoint/cache the left panel reads.
   const fetchFastQuote = useCallback(async () => {
+    if (selectedSymbol === 'US100') return;
     if (isFetchingQuoteRef.current) return;
     isFetchingQuoteRef.current = true;
     try {
@@ -780,19 +789,29 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap min-w-0">
           {/* Symbol Select Buttons */}
           <div className="flex items-center p-0.5 rounded-lg bg-[#0a0b10] border border-[#1d2230] shrink-0">
-            {(['XAU/USD'] as PairSymbol[]).map((sym) => (
-              <button
-                key={sym}
-                onClick={() => onSymbolChange(sym)}
-                className={`min-h-[44px] sm:min-h-[32px] md:min-h-0 px-2.5 py-1 text-xs font-bold rounded flex items-center justify-center transition-colors cursor-pointer touch-manipulation ${
-                  selectedSymbol === sym
-                    ? 'bg-[#161922] text-[#00e676] border border-[#1d2230]'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {sym}
-              </button>
-            ))}
+            {(['XAU/USD', 'US100'] as PairSymbol[]).map((sym) => {
+              const isOrb = sym === 'US100';
+              return (
+                <button
+                  key={sym}
+                  onClick={() => onSymbolChange(sym)}
+                  className={`min-h-[44px] sm:min-h-[32px] md:min-h-0 px-2.5 py-1 text-xs font-bold rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer touch-manipulation ${
+                    selectedSymbol === sym
+                      ? isOrb
+                        ? 'bg-[#161922] text-blue-300 border border-blue-500/40'
+                        : 'bg-[#161922] text-[#00e676] border border-[#1d2230]'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span>{sym}</span>
+                  {isOrb && (
+                    <span className="px-1 py-0.2 rounded bg-blue-500/15 text-blue-300 border border-blue-400/30 text-[9px]">
+                      SHADOW
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {/* Timeframe Select (Supports 1m, 5m, 15m, 1h, 4h, 1D) - Horizontally Scrollable on Mobile */}

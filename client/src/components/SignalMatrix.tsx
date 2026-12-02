@@ -5,10 +5,15 @@ import {
   Layers,
   Sparkles,
   SlidersHorizontal,
+  TrendingUp,
+  TrendingDown,
+  Shield,
 } from 'lucide-react';
-import { TradeSignal, PairSymbol } from '../types';
+import { TradeSignal, PairSymbol, AssetFilter, OrbShadowSignalsResponse } from '../types';
 import { ConfluenceCard } from './ConfluenceCard';
+import { Card } from './Card';
 import { AppConfig, BackendQuote } from '../services/api';
+import { formatPrice } from '../utils/formatters';
 
 interface SignalMatrixProps {
   signals: TradeSignal[];
@@ -21,6 +26,9 @@ interface SignalMatrixProps {
   executedSymbols?: string[];
   appConfig?: AppConfig | null;
   quote?: BackendQuote | null;
+  assetFilter?: AssetFilter;
+  onAssetFilterChange?: (filter: AssetFilter) => void;
+  orbShadowData?: OrbShadowSignalsResponse | null;
 }
 
 type TickDirection = 'up' | 'down' | null;
@@ -36,6 +44,9 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
   executedSymbols = [],
   appConfig,
   quote,
+  assetFilter = 'ALL',
+  onAssetFilterChange,
+  orbShadowData,
 }) => {
   // Honest provenance: provider labels are minute-rounded, so "updated" means the
   // last time we actually fetched, not the provider minute label.
@@ -109,8 +120,12 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
     };
   }, [resolvedPrices]);
 
-  // Filter signals strictly to supported symbols: XAU/USD (US100 quarantined)
+  // Filter signals strictly to supported Gold-Only instrument: XAU/USD
   const activeSignals = signals.filter((s) => s.symbol === 'XAU/USD');
+  const showSmc = assetFilter === 'ALL' || assetFilter === 'XAU/USD';
+  const showOrb = assetFilter === 'ALL' || assetFilter === 'US100';
+  const orbSignals = orbShadowData?.signals || [];
+  const orbSummary = orbShadowData?.summary;
 
   return (
     <div className="space-y-4 w-full min-w-0 overflow-hidden">
@@ -142,8 +157,12 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
           </span>
         )}
 
-        <span className="flex-shrink-0 px-2 sm:px-2.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono bg-white/5 text-zinc-400 border border-white/10 flex items-center gap-1.5">
-          Single-Asset Focus &bull; XAU/USD
+        <span className="flex-shrink-0 px-2 sm:px-2.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 flex items-center gap-1.5">
+          XAU/USD &bull; SMC Gold
+        </span>
+
+        <span className="flex-shrink-0 px-2 sm:px-2.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono bg-blue-500/10 text-blue-300 border border-blue-500/25 flex items-center gap-1.5">
+          US100 &bull; ORB Shadow
         </span>
 
         {appConfig?.smc_allow_short !== true && (
@@ -155,8 +174,20 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
           </span>
         )}
 
-        {/* Scan Markets & Threshold flow inline (badge → button → threshold) and wrap as a group */}
+        {/* Asset Dropdown + Scan Markets & Threshold */}
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto sm:ml-auto min-w-0">
+          {onAssetFilterChange && (
+            <select
+              aria-label="Filter signals by asset"
+              value={assetFilter}
+              onChange={(e) => onAssetFilterChange(e.target.value as AssetFilter)}
+              className="min-h-[44px] sm:min-h-0 px-2.5 py-1.5 rounded-xl bg-[#0a0b10] text-xs font-mono text-slate-200 border border-white/15 focus:outline-none focus:border-blue-400/50 cursor-pointer"
+            >
+              <option value="ALL">All Assets (XAU/USD + US100)</option>
+              <option value="XAU/USD">XAU/USD (SMC Gold)</option>
+              <option value="US100">US100 (ORB Shadow)</option>
+            </select>
+          )}
           {onTriggerScan && (
             <button
               onClick={onTriggerScan}
@@ -187,30 +218,146 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
       </div>
 
       {/* Signal Cards Display - Responsive Grid with min-w-0 overflow safety */}
-      {activeSignals.length === 0 ? (
-        <div className="rounded-2xl bg-zinc-900/40 backdrop-blur-md border border-white/10 p-8 sm:p-10 text-center font-mono w-full min-w-0">
-          <p className="text-sm text-zinc-300 font-semibold mb-1">No Active Signals For XAU/USD</p>
-          <p className="text-xs text-zinc-500 max-w-md mx-auto">
-            {appConfig?.smc_allow_short !== true
-              ? 'Long-Only mode active: awaiting confirmed bullish liquidity sweep and displacement setup.'
-              : 'Awaiting confirmed liquidity sweep and order-flow imbalance before triggering trade setup.'}
-          </p>
-        </div>
-      ) : (
-        <div className={activeSignals.length === 1 ? "w-full min-w-0" : "grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-6 w-full min-w-0"}>
-          {activeSignals.map((sig) => (
-            <ConfluenceCard
-              key={sig.id}
-              signal={sig}
-              livePrice={resolvedPrices[sig.symbol]}
-              tickDirection={tickDirections[sig.symbol]}
-              onToggleNotify={onToggleNotify}
-              onSelectSignalForChart={onSelectSignalForChart}
-              autoExecuted={executedSymbols.includes(sig.symbol)}
-              minScore={appConfig?.min_confluence_score}
-            />
-          ))}
-        </div>
+      {showSmc && (
+        activeSignals.length === 0 ? (
+          <div className="rounded-2xl bg-zinc-900/40 backdrop-blur-md border border-white/10 p-8 sm:p-10 text-center font-mono w-full min-w-0">
+            <p className="text-sm text-zinc-300 font-semibold mb-1">No Active Signals For XAU/USD</p>
+            <p className="text-xs text-zinc-500 max-w-md mx-auto">
+              {appConfig?.smc_allow_short !== true
+                ? 'Long-Only mode active: awaiting confirmed bullish liquidity sweep and displacement setup.'
+                : 'Awaiting confirmed liquidity sweep and order-flow imbalance before triggering trade setup.'}
+            </p>
+          </div>
+        ) : (
+          <div className={activeSignals.length === 1 ? "w-full min-w-0" : "grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-6 w-full min-w-0"}>
+            {activeSignals.map((sig) => (
+              <ConfluenceCard
+                key={sig.id}
+                signal={sig}
+                livePrice={resolvedPrices[sig.symbol]}
+                tickDirection={tickDirections[sig.symbol]}
+                onToggleNotify={onToggleNotify}
+                onSelectSignalForChart={onSelectSignalForChart}
+                autoExecuted={executedSymbols.includes(sig.symbol)}
+                minScore={appConfig?.min_confluence_score}
+              />
+            ))}
+          </div>
+        )
+      )}
+
+      {/* US100 5m ORB Shadow Card (Blue Accent + SHADOW Badge, strictly read-only) */}
+      {showOrb && (
+        <Card
+          glowOnHover="blue"
+          className="p-4 sm:p-5 flex flex-col justify-between w-full min-w-0 overflow-hidden border-blue-500/25"
+        >
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-blue-400/90 to-transparent" />
+
+          <div className="space-y-3.5">
+            {/* Header Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-mono text-base font-bold tracking-tight text-white">
+                  US100
+                </span>
+                <span className="rounded-md bg-blue-500/10 border border-blue-400/30 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-300">
+                  5M ORB
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/15 border border-blue-400/40 px-2 py-0.5 font-mono text-[10px] font-bold text-blue-300 tracking-wide">
+                  <Shield className="w-3 h-3 text-blue-400" />
+                  SHADOW
+                </span>
+              </div>
+
+              {onSelectSignalForChart && (
+                <button
+                  onClick={() => onSelectSignalForChart('US100')}
+                  className="px-2.5 py-1 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 text-blue-300 border border-blue-400/30 font-mono text-[10px] font-semibold transition-colors cursor-pointer"
+                >
+                  View US100 Chart
+                </button>
+              )}
+            </div>
+
+            {/* Pre-registered Stats Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
+              <div className="rounded-lg bg-zinc-950/60 border border-white/5 px-2.5 py-1.5">
+                <span className="text-[10px] text-zinc-500 block">Trades</span>
+                <span className="text-white font-bold">{orbSummary?.total_trades ?? 0}</span>
+              </div>
+              <div className="rounded-lg bg-zinc-950/60 border border-white/5 px-2.5 py-1.5">
+                <span className="text-[10px] text-zinc-500 block">Win Rate</span>
+                <span className="text-blue-300 font-bold">{(orbSummary?.win_rate ?? 0).toFixed(1)}%</span>
+              </div>
+              <div className="rounded-lg bg-zinc-950/60 border border-white/5 px-2.5 py-1.5">
+                <span className="text-[10px] text-zinc-500 block">Net R</span>
+                <span className={`font-bold ${(orbSummary?.total_R ?? 0) >= 0 ? 'text-blue-300' : 'text-rose-400'}`}>
+                  {(orbSummary?.total_R ?? 0) >= 0 ? '+' : ''}{(orbSummary?.total_R ?? 0).toFixed(2)} R
+                </span>
+              </div>
+              <div className="rounded-lg bg-zinc-950/60 border border-white/5 px-2.5 py-1.5">
+                <span className="text-[10px] text-zinc-500 block">Profit Factor</span>
+                <span className="text-white font-bold">{(orbSummary?.profit_factor ?? 0).toFixed(2)}</span>
+              </div>
+            </div>
+
+            {/* Latest Shadow Trades */}
+            {orbSignals.length === 0 ? (
+              <div className="rounded-xl bg-blue-950/20 border border-blue-500/20 p-4 text-center font-mono">
+                <p className="text-xs text-blue-200 font-semibold">
+                  Pre-Registered Shadow Mode Active (Since {orbShadowData?.preregistered_date || '2026-12-03'})
+                </p>
+                <p className="text-[11px] text-zinc-400 mt-1">
+                  Awaiting first completed post-registration NY session (`N=5`, `TP=3.0R`, `range_opposite`). Read-only, zero live execution.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {orbSignals.slice(0, 5).map((sig) => {
+                  const isBuy = sig.side === 'BUY';
+                  return (
+                    <div
+                      key={sig.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-blue-950/20 border border-blue-500/20 px-3 py-2 font-mono text-[11px]"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-zinc-400">{sig.date}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                            isBuy
+                              ? 'bg-blue-500/15 text-blue-300 border-blue-400/30'
+                              : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                          }`}
+                        >
+                          {isBuy ? <TrendingUp className="w-2.5 h-2.5" /> : <TrendingDown className="w-2.5 h-2.5" />}
+                          {sig.side}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-400/30 text-[9px] font-bold">
+                          SHADOW
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 text-right">
+                        <span className="text-zinc-400">
+                          {formatPrice('US100', sig.entry)} &rarr; {formatPrice('US100', sig.exit)}
+                        </span>
+                        <span className={`font-bold ${sig.R >= 0 ? 'text-blue-300' : 'text-rose-400'}`}>
+                          {sig.R >= 0 ? '+' : ''}{sig.R.toFixed(2)} R
+                        </span>
+                        <span className="text-[10px] text-zinc-400">{sig.exit_reason}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between text-[10px] font-mono text-blue-300/80 pt-1 border-t border-white/[0.06]">
+              <span>Nasdaq 100 CFD &bull; N=5 ORB</span>
+              <span>&#9888;&#65039; SHADOW MODE - NO LIVE EXECUTION</span>
+            </div>
+          </div>
+        </Card>
       )}
     </div>
   );

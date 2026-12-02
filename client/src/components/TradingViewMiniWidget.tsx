@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 
 export const TRADINGVIEW_SYMBOLS: Record<string, string> = {
   'XAU/USD': 'TVC:GOLD',
-  'US100': 'NASDAQ:NDX',
+  'US100': 'CAPITALCOM:US100',
 };
 
 interface TradingViewMiniWidgetProps {

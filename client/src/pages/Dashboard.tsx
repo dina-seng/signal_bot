@@ -14,6 +14,8 @@ import { ToastContainer, ToastMessage } from '../components/Toast';
 import {
   NavigationTab,
   PairSymbol,
+  AssetFilter,
+  OrbShadowSignalsResponse,
   TradeSignal,
   Position,
   ClosedTrade,
@@ -63,6 +65,8 @@ export const Dashboard: React.FC = () => {
   const [news, setNews] = useState<NewsEvent[]>(initialNewsEvents);
   const [riskStatus, setRiskStatus] = useState<RiskStatus>(initialRiskStatus);
   const [selectedChartSymbol, setSelectedChartSymbol] = useState<PairSymbol>('XAU/USD');
+  const [assetFilter, setAssetFilter] = useState<AssetFilter>('ALL');
+  const [orbShadowData, setOrbShadowData] = useState<OrbShadowSignalsResponse | null>(null);
   const [livePrices, setLivePrices] = useState<Record<string, number>>({});
   const [latestQuote, setLatestQuote] = useState<BackendQuote | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
@@ -722,11 +726,20 @@ export const Dashboard: React.FC = () => {
     }
   }, [fetchLiveQuotes, fetchAccountAndPositions, fetchSignalsAndPrices, fetchNewsAndRisk, signOut]);
 
+  const fetchOrbShadow = useCallback(async () => {
+    try {
+      const res = await quantViewApi.getOrbShadowSignals();
+      setOrbShadowData(res.data);
+    } catch {
+      // Read-only shadow feed is best-effort; never block main XAU/USD SMC dashboard.
+    }
+  }, []);
+
   // Master manual refresh function
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await fetchSnapshot();
+      await Promise.allSettled([fetchSnapshot(), fetchOrbShadow()]);
       addToast('success', 'Terminal Synchronized', 'Fetched latest data from FastAPI backend.');
     } finally {
       setIsRefreshing(false);
@@ -742,7 +755,7 @@ export const Dashboard: React.FC = () => {
       setIsInitialLoading(true);
       try {
         // Config arrives inside the same snapshot response.
-        await fetchSnapshot();
+        await Promise.allSettled([fetchSnapshot(), fetchOrbShadow()]);
       } finally {
         if (isMounted) {
           setIsInitialLoading(false);
@@ -1229,6 +1242,9 @@ export const Dashboard: React.FC = () => {
                     onSelectSignalForChart={handleSelectSignalForChart}
                     onTriggerScan={handleScanMarkets}
                     executedSymbols={positions.map((p) => p.symbol)}
+                    assetFilter={assetFilter}
+                    onAssetFilterChange={setAssetFilter}
+                    orbShadowData={orbShadowData}
                   />
                 </GlassCard>
 
@@ -1249,6 +1265,7 @@ export const Dashboard: React.FC = () => {
                 <ActivePositionsTable
                   positions={positions}
                   closedTrades={closedTrades}
+                  orbShadowSignals={orbShadowData?.signals || []}
                   isLoading={isInitialLoading}
                   onClosePosition={handleClosePosition}
                 />
@@ -1302,6 +1319,9 @@ export const Dashboard: React.FC = () => {
                   onSelectSignalForChart={handleSelectSignalForChart}
                   onTriggerScan={handleScanMarkets}
                   executedSymbols={positions.map((p) => p.symbol)}
+                  assetFilter={assetFilter}
+                  onAssetFilterChange={setAssetFilter}
+                  orbShadowData={orbShadowData}
                 />
               </GlassCard>
               <GlassCard id="chart-section" className="order-2 w-full min-w-0" glowColor="cyan">
@@ -1323,6 +1343,7 @@ export const Dashboard: React.FC = () => {
                 <ActivePositionsTable
                   positions={positions}
                   closedTrades={closedTrades}
+                  orbShadowSignals={orbShadowData?.signals || []}
                   isLoading={isInitialLoading}
                   onClosePosition={handleClosePosition}
                 />

@@ -4,7 +4,7 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
   children: React.ReactNode;
   className?: string;
   interactive?: boolean;
-  glowOnHover?: 'emerald' | 'violet' | 'rose' | 'none';
+  glowOnHover?: 'emerald' | 'violet' | 'rose' | 'blue' | 'none';
   specularSheen?: boolean;
 }
 
@@ -22,6 +22,7 @@ export const Card: React.FC<CardProps> = ({
     emerald: 'hover:border-emerald-500/30 hover:shadow-[0_20px_45px_-12px_rgba(0,0,0,0.8),0_0_30px_-5px_rgba(16,185,129,0.18),inset_0_1px_0_rgba(255,255,255,0.15)]',
     violet: 'hover:border-violet-500/30 hover:shadow-[0_20px_45px_-12px_rgba(0,0,0,0.8),0_0_30px_-5px_rgba(139,92,246,0.18),inset_0_1px_0_rgba(255,255,255,0.15)]',
     rose: 'hover:border-rose-500/30 hover:shadow-[0_20px_45px_-12px_rgba(0,0,0,0.8),0_0_30px_-5px_rgba(244,63,94,0.18),inset_0_1px_0_rgba(255,255,255,0.15)]',
+    blue: 'hover:border-blue-500/35 hover:shadow-[0_20px_45px_-12px_rgba(0,0,0,0.8),0_0_30px_-5px_rgba(59,130,246,0.22),inset_0_1px_0_rgba(255,255,255,0.15)]',
   }[glowOnHover];
 
   return (
