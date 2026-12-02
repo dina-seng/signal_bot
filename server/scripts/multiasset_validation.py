@@ -308,10 +308,11 @@ def simulate(
         # budget the trade still runs (live behaviour) but is counted as
         # over-budget so the report cannot hide the excess risk.
         contract = engine._contract_size(symbol)
+        spec = engine._spec_for(symbol)
         budget = balance * (risk_percent / 100.0)
         raw_lots = budget / (sl_distance * contract) if sl_distance > 0 else 0.0
-        floored = float(engine._spec.floor_lots(_Decimal(raw_lots)))
-        lots = max(float(engine._spec.min_lot), floored)
+        floored = float(spec.floor_lots(_Decimal(raw_lots)))
+        lots = max(float(spec.min_lot), floored)
 
         exit_idx: Optional[int] = None
         exit_reason = ""
@@ -731,10 +732,11 @@ def format_report(bundles: Sequence[Dict[str, Any]], args: argparse.Namespace) -
     add(
         "> **Over-Budget** counts trades where the broker *minimum* lot risks more "
         "than the configured budget. Gold uses the 100-oz `exness_standard_xauusd` "
-        "profile (0.01 lot at a 20-point stop = $20, exactly on budget); FX uses "
-        "`exness_standard_fx` (100,000 units, 0.01 lot), so a 15-25 pip stop also "
-        "lands inside $20. A non-zero count means the account is too small for "
-        "the broker's minimum lot at that stop distance."
+        "profile (0.01 lot at a 20-point stop = $20, exactly on budget). FX uses "
+        "`exness_micro_fx` (100,000 units, 0.001 lot step) because a standard 0.01 "
+        "FX lot risks $150-250 at a 15-25 pip stop — 8-12x the $20 budget. "
+        "Residual FX over-budget trades are the micro lot at the 25-pip cap "
+        "(~$25), the broker's true floor."
     )
     add("")
 

@@ -127,6 +127,63 @@ def test_simulate_uses_pip_scaled_stops_and_dynamic_lots():
     assert trade.exit_reason in ("TP", "SL")
 
 
+def test_harness_sizing_matches_engine_broker_profile_per_symbol(monkeypatch):
+    """The harness must size with the SYMBOL's profile, not a global one.
+
+    Regression: it used ``engine._spec`` (always the gold profile), so USD/JPY
+    every trade ran at the 0.01 minimum lot and risked ~$180 instead of $20.
+    """
+    from app.services.paper_trading.broker_spec import get_broker_spec
+
+    config = get_asset_config("USD/JPY")
+    bars = _series(symbol="USD/JPY", pip=0.01)
+    # Re-scale the synthetic series into a JPY-like price range.
+    for b in bars:
+        b.open = round(150.0 + (b.open - 1.1) * 100, 3)
+        b.high = round(150.0 + (b.high - 1.1) * 100, 3)
+        b.low = round(150.0 + (b.low - 1.1) * 100, 3)
+        b.close = round(150.0 + (b.close - 1.1) * 100, 3)
+
+    signals = [
+        SignalBar(
+            index=500,
+            decision_time=bars[500].timestamp + timedelta(minutes=15),
+            direction="BUY",
+            score=70.0,
+            close=bars[500].close,
+            opportunity_key="jpy",
+        )
+    ]
+    result = simulate(
+        symbol="USD/JPY",
+        bars=bars,
+        signals=signals,
+        config=config,
+        balance=2000.0,
+        risk_percent=1.0,
+        rr_multiple=3.0,
+    )
+    assert result.trades, "expected a resolved trade"
+    spec = get_broker_spec(symbol="USD/JPY")
+    trade = result.trades[0]
+    # FX must land on the micro grid and stay near the $20 budget. The 0.001
+    # micro lot is the broker floor: at the 25-pip cap it risks ~$25, so a
+    # small overshoot is structural, not a sizing defect (the pre-fix behaviour
+    # was ~$180 at a 0.01 lot).
+    assert spec.name == "exness_micro_fx"
+    assert trade.lot_size == pytest.approx(0.001)
+    assert trade.risk_usd <= 30.0, trade.risk_usd
+
+
+def test_gold_uses_its_frozen_broker_profile():
+    from app.services.paper_trading.broker_spec import get_broker_spec
+
+    spec = get_broker_spec(symbol="XAU/USD")
+    assert spec.name == "exness_standard_xauusd"
+    assert float(spec.contract_size) == 100.0
+    assert float(spec.lot_step) == 0.01
+
+
 def test_single_slot_skips_overlapping_signals():
     config = get_asset_config("EUR/USD")
     bars = _series()
