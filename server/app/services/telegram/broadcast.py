@@ -36,17 +36,32 @@ async def broadcast_to_subscribers(
     With no registered subscribers we fall back to the legacy single configured
     chat so existing deployments and tests keep working unchanged.
     """
-    telegram_ids = [
-        row[0]
-        for row in db.execute(
-            select(User.telegram_id).where(User.telegram_id.isnot(None))
-        ).all()
-    ]
+    telegram_ids: List[int] = []
+    try:
+        telegram_ids = [
+            row[0]
+            for row in db.execute(
+                select(User.telegram_id).where(User.telegram_id.isnot(None))
+            ).all()
+        ]
+    except Exception as db_exc:
+        db.rollback()
+        logger.warning("Failed to query Telegram subscribers from users table: %s", db_exc)
+
     targets: List[tuple[Optional[int], Optional[str]]] = [
         (tid, str(tid)) for tid in telegram_ids
     ]
     if not targets:
-        fallback_chat = settings.TELEGRAM_CHAT_ID or None
+        raw_fallback = (settings.TELEGRAM_CHAT_ID or "").strip()
+        fallback_chat = (
+            raw_fallback
+            if raw_fallback and raw_fallback != "your_telegram_chat_id_here"
+            else None
+        )
+        if fallback_chat is None:
+            logger.warning(
+                "No registered Telegram subscribers in users table and TELEGRAM_CHAT_ID is unset."
+            )
         targets = [(None, fallback_chat)]
 
     results: List[TelegramMessageResponse] = []

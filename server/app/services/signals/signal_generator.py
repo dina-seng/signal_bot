@@ -150,10 +150,11 @@ class SignalGenerator:
         if existing:
             return existing
 
-        # Supersede previous active signals for the same symbol and strategy
+        # Supersede previous active signals for the same symbol, timeframe, and strategy
         try:
             supersede_filter = [
                 Signal.symbol == signal_resp.symbol,
+                Signal.timeframe == signal_resp.timeframe,
                 Signal.status == "ACTIVE",
             ]
             if signal_resp.strategy_name:
