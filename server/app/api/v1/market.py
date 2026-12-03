@@ -154,9 +154,19 @@ async def _resolve_quote(
         cached_quote.cache_age_ms = cache_age_ms
         return _apply_freshness(cached_quote, now_utc)
 
-    # 2. Fetch fresh quote from provider
+    # 2. Fetch fresh quote from provider (route US100 to Capital.com if primary provider doesn't support it)
+    effective_provider = provider
+    if canonical_symbol == "US100" and not provider.is_symbol_supported("US100"):
+        try:
+            from app.services.market_data import get_orb_market_data_provider
+            from app.services.market_data.cache import CachedMarketDataProvider
+
+            effective_provider = CachedMarketDataProvider(get_orb_market_data_provider())
+        except Exception as orb_prov_err:
+            logger.warning(f"Capital.com provider unavailable for US100 quote: {orb_prov_err}")
+
     try:
-        quote = await provider.fetch_quote(canonical_symbol)
+        quote = await effective_provider.fetch_quote(canonical_symbol)
     except Exception as e:
         logger.warning(f"Error fetching quote for {canonical_symbol} from {provider_name}: {e}")
         quote = None
@@ -279,12 +289,14 @@ def get_candles(
     """Retrieve historical stored candles for a symbol and timeframe."""
     # Normalize symbol
     clean_symbol = symbol.replace("%2F", "/").strip()
-    if clean_symbol not in settings.SUPPORTED_SYMBOLS:
-        # Check without slash
-        for s in settings.SUPPORTED_SYMBOLS:
-            if s.replace("/", "") == clean_symbol.replace("/", ""):
-                clean_symbol = s
-                break
+    try:
+        clean_symbol = normalize_symbol(clean_symbol)
+    except UnknownSymbolError:
+        if clean_symbol not in settings.SUPPORTED_SYMBOLS:
+            for s in settings.SUPPORTED_SYMBOLS:
+                if s.replace("/", "") == clean_symbol.replace("/", ""):
+                    clean_symbol = s
+                    break
 
     stmt = select(Candle).where(
         Candle.symbol == clean_symbol,

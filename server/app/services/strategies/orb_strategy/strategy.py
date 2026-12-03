@@ -223,6 +223,11 @@ class ORBStrategy(BaseStrategy):
     def name(self) -> str:
         return "Strategy B (5m ORB Paper)"
 
+    def supports_symbol(self, symbol: str) -> bool:
+        """US100 5m ORB is dedicated exclusively to US100 (and QQQ in unit backtests)."""
+        clean = str(symbol or "").strip().upper().replace("%2F", "/")
+        return clean in {"US100", "QQQ"}
+
     @staticmethod
     def _wait_result(strategy_name: str, reason: str, **meta: Any) -> StrategyResult:
         return StrategyResult(
@@ -296,6 +301,18 @@ class ORBStrategy(BaseStrategy):
             )
 
         sess_date = ny_dt.date()
+        try:
+            from orb_us100.calendar import get_session_schedule
+
+            sched = get_session_schedule(sess_date)
+            if not sched.is_trading_day:
+                return self._wait_result(
+                    self.name,
+                    f"MARKET_HOLIDAY: {sched.reason or 'Non-trading day'}",
+                    session_date=sess_date.isoformat(),
+                )
+        except ImportError:
+            pass
         session_bars = [
             b
             for b in bars_5m
@@ -377,7 +394,7 @@ class ORBStrategy(BaseStrategy):
             score=85.0,
             reasons=[
                 f"5M_ORB_{direction.value}: broke {breach:.2f} (09:30 bar bias {direction.value})",
-                f"SL @ {stop_loss:.2f} (10% of Daily ATR14 ${eff_atr:.2f} = ${sl_distance:.2f}); EOD exit 16:00 ET",
+                f"SL @ {stop_loss:.2f} (10% of Daily ATR14 ${eff_atr:.2f} = ${sl_distance:.2f}); EOD exit 15:55 ET",
             ],
             metadata={
                 "session_date": sess_date.isoformat(),
@@ -387,7 +404,7 @@ class ORBStrategy(BaseStrategy):
                 "or_close": opening_range.or_close,
                 "daily_atr_14": round(eff_atr, 5),
                 "sl_distance": sl_distance,
-                "exit_rule": "SL_OR_EOD_1600_ET",
+                "exit_rule": "SL_OR_EOD_1555_ET",
             },
             score_breakdown=ScoreBreakdown(
                 structure_score=35.0,

@@ -280,6 +280,16 @@ class Settings(BaseSettings):
     # Paper Trading mode
     PAPER_TRADING: bool = True
 
+    # US100 5-Minute ORB Live Paper Strategy (isolated from Gold SMC)
+    ORB_ENABLED: bool = True
+    ORB_SYMBOL: str = "US100"
+    ORB_TIMEFRAME: str = "5m"
+    ORB_RISK_PERCENT: float = Field(default=1.0, ge=0.1, le=5.0)
+    ORB_ATR_PERIOD: int = Field(default=14, ge=2, le=50)
+    ORB_ATR_STOP_FRACTION: float = Field(default=0.10, gt=0.0, le=1.0)
+    ORB_EOD_EXIT_HOUR_ET: int = Field(default=15, ge=9, le=16)
+    ORB_EOD_EXIT_MINUTE_ET: int = Field(default=55, ge=0, le=59)
+
     # Milestone 2 — Telegram authentication & multi-user broadcasting
     AUTH_ENABLED: bool = True
     AUTH_DEBUG: bool = False

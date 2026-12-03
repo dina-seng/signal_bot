@@ -156,12 +156,16 @@ class AutomatedMarketScanner:
         specific TP branch.
         """
         reason = str(getattr(trade, "exit_reason", "") or "").upper()
+        if reason in {"EOD_EXIT", "EOD_1555_ET", "EOD"}:
+            return "EOD"
         if reason in {"TP1_HIT", "TP1_FULL_EXIT", "TP2_HIT", "TAKE_PROFIT", "TP"}:
             return "TP"
         if reason in {"SL_HIT", "BREAK_EVEN", "STOP_LOSS", "MARGIN_STOP_OUT"}:
             return "SL"
 
         event_text = ev or ""
+        if "EOD_EXIT" in event_text:
+            return "EOD"
         if "BREAK_EVEN" in event_text or "SL_HIT" in event_text:
             return "SL"
         if "TP2" in event_text or "TP1" in event_text:
@@ -187,7 +191,16 @@ class AutomatedMarketScanner:
         exit_kind = self._classify_exit(trade, ev)
         timestamp = trade.closed_at or trade.opened_at
 
-        if exit_kind == "TP":
+        if exit_kind == "EOD":
+            msg_text = self.formatter.format_orb_eod_exit(
+                symbol=trade.symbol,
+                price=trade.exit_price or trade.current_price,
+                total_pnl=trade.realized_pnl,
+                return_r=trade.return_r,
+                closed_lots=trade.initial_position_size,
+                timestamp=timestamp,
+            )
+        elif exit_kind == "TP":
             remaining = float(trade.remaining_position_size or 0.0)
             if (reason == "TP1_HIT" or "reached TP1" in ev) and remaining > 1e-9:
                 closed_l = round(trade.initial_position_size - remaining, 2)
@@ -779,9 +792,13 @@ class AutomatedMarketScanner:
                 try:
                     from app.api.v1.market import get_cached_quote
 
-                    quote = get_cached_quote(settings.POSITION_MONITOR_SYMBOL)
-                    if quote is not None and float(quote.price) > 0 and not quote.is_stale:
-                        live_prices = {quote.symbol: float(quote.price)}
+                    live_prices = {}
+                    for qsym in (settings.POSITION_MONITOR_SYMBOL, getattr(settings, "ORB_SYMBOL", "US100")):
+                        quote = get_cached_quote(qsym)
+                        if quote is not None and float(quote.price) > 0 and not quote.is_stale:
+                            live_prices[quote.symbol] = float(quote.price)
+                    if not live_prices:
+                        live_prices = None
                 except Exception as quote_exc:
                     logger.debug(f"Live quote unavailable for position sync: {quote_exc}")
                 sync_report = self.paper_service.sync_prices(
@@ -791,7 +808,7 @@ class AutomatedMarketScanner:
                 if broadcast_to_telegram and sync_report.events:
                     import re
                     for ev in sync_report.events:
-                        if any(k in ev for k in ("TP1", "TP2", "SL_HIT", "BREAK_EVEN")):
+                        if any(k in ev for k in ("TP1", "TP2", "SL_HIT", "BREAK_EVEN", "EOD_EXIT")):
                             try:
                                 msg_sent = False
                                 match = re.search(r"Position #(\d+)", ev)

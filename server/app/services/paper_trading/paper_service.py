@@ -199,9 +199,16 @@ class PaperTradingService:
         )
         return PaperTradeResponse.model_validate(t)
 
-    def sync_prices(self, db: Session, symbol_prices: Optional[Dict[str, float]] = None) -> PositionSyncReport:
+    def sync_prices(
+        self,
+        db: Session,
+        symbol_prices: Optional[Dict[str, float]] = None,
+        now_utc: Optional[datetime] = None,
+    ) -> PositionSyncReport:
         """Tick all active/pending positions against latest market prices."""
-        return self.position_manager.sync_market_prices(db=db, symbol_prices=symbol_prices)
+        return self.position_manager.sync_market_prices(
+            db=db, symbol_prices=symbol_prices, now_utc=now_utc
+        )
 
     # -------------------------------------------------------------
     # 3. Virtual Portfolio Performance Statistics

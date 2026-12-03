@@ -10,6 +10,8 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 
+from sqlalchemy import select
+
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging import logger
@@ -18,7 +20,7 @@ from app.services.market_data import get_market_data_provider
 from app.services.market_data.cache import CachedMarketDataProvider
 from app.services.paper_trading import PaperTradingService
 
-_EXIT_EVENT_KEYS = ("TP1", "TP2", "SL_HIT", "BREAK_EVEN")
+_EXIT_EVENT_KEYS = ("TP1", "TP2", "SL_HIT", "BREAK_EVEN", "EOD_EXIT")
 
 
 async def _notify_exit(db, event: str) -> None:
@@ -38,9 +40,14 @@ async def _notify_exit(db, event: str) -> None:
 
 async def _monitor_loop(provider, service: PaperTradingService) -> None:
     symbol = settings.POSITION_MONITOR_SYMBOL
+    orb_symbol = getattr(settings, "ORB_SYMBOL", "US100")
     interval = settings.POSITION_MONITOR_INTERVAL_SECONDS
+    orb_provider = None
     logger.info(
-        "[exit-monitor] started: symbol=%s interval=%.2fs", symbol, interval
+        "[exit-monitor] started: symbol=%s orb_symbol=%s interval=%.2fs",
+        symbol,
+        orb_symbol,
+        interval,
     )
     while True:
         tick_received = datetime.now(timezone.utc)
@@ -50,11 +57,42 @@ async def _monitor_loop(provider, service: PaperTradingService) -> None:
             # upstream provider (quote cache TTL is presence-gated in seconds).
             from app.api.v1.market import _resolve_quote
 
+            symbol_prices = {}
             quote = await _resolve_quote(symbol, provider, db=db)
             if quote is not None and float(quote.price) > 0:
+                symbol_prices[quote.symbol] = float(quote.price)
+
+            has_open_orb = (
+                getattr(settings, "ORB_ENABLED", True)
+                and db.scalars(
+                    select(PaperTrade.id)
+                    .where(
+                        PaperTrade.symbol == orb_symbol,
+                        PaperTrade.status.in_(["OPEN", "PARTIALLY_CLOSED"]),
+                    )
+                    .limit(1)
+                ).first()
+                is not None
+            )
+            if has_open_orb:
+                try:
+                    if orb_provider is None:
+                        from app.services.market_data import get_orb_market_data_provider
+
+                        orb_provider = CachedMarketDataProvider(
+                            get_orb_market_data_provider()
+                        )
+                    orb_quote = await _resolve_quote(orb_symbol, orb_provider, db=db)
+                    if orb_quote is not None and float(orb_quote.price) > 0:
+                        symbol_prices[orb_quote.symbol] = float(orb_quote.price)
+                except Exception as orb_exc:
+                    logger.debug("[exit-monitor] US100 quote skipped: %s", orb_exc)
+
+            if symbol_prices or has_open_orb:
                 report = service.sync_prices(
                     db=db,
-                    symbol_prices={quote.symbol: float(quote.price)},
+                    symbol_prices=symbol_prices or None,
+                    now_utc=tick_received,
                 )
                 for event in report.events:
                     if any(key in event for key in _EXIT_EVENT_KEYS):

@@ -23,6 +23,7 @@ from app.services.market_data.freshness import ensure_utc_datetime
 
 DEFAULT_STRATEGY_NAME = "SMC"
 SMC_PRO_STRATEGY_NAME = "SMC_PRO"
+US100_ORB_STRATEGY_NAME = "US100_ORB"
 
 # Legacy labels used by the single-strategy engine. Folding them into "SMC"
 # keeps pre-multi-strategy history live instead of orphaning it.
@@ -30,6 +31,14 @@ LEGACY_SMC_LABELS = {
     "SMC",
     "SMC CONFLUENCE",
     "STRATEGY A (SMC SNIPER)",
+}
+
+ORB_STRATEGY_LABELS = {
+    "US100_ORB",
+    "US100 ORB",
+    "US100 5M ORB",
+    "STRATEGY B (5M ORB PAPER)",
+    "ORB",
 }
 
 # (symbol, timeframe, candle timestamp in whole UTC seconds, direction, strategy)
@@ -47,6 +56,8 @@ def normalize_strategy_name(value: object) -> str:
     name = str(raw or "").strip().upper()
     if not name or name in LEGACY_SMC_LABELS:
         return DEFAULT_STRATEGY_NAME
+    if name in ORB_STRATEGY_LABELS:
+        return US100_ORB_STRATEGY_NAME
     return name
 
 # Statuses that must never be emitted as a fresh active signal.

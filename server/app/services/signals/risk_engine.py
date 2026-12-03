@@ -49,11 +49,11 @@ class RiskLevels:
     timeframe: str
     entry_price: float
     stop_loss: float
-    take_profit_1: float
+    take_profit_1: Optional[float]
     take_profit_2: Optional[float]
     sl_distance: float
-    tp_distance: float
-    rr_multiple: float
+    tp_distance: Optional[float]
+    rr_multiple: Optional[float]
     lot_size: float
     source: str
     swing_count: int
@@ -342,6 +342,81 @@ class RiskEngine:
         from app.services.market_data.symbols import get_instrument_spec
         return float(get_instrument_spec(canonical).contract_size)
 
+    def resolve_orb_levels(
+        self,
+        *,
+        symbol: str = "US100",
+        direction: Any,
+        entry_price: float,
+        daily_atr: float,
+        atr_stop_fraction: float = 0.10,
+        balance: Optional[float] = None,
+        risk_percent: Optional[float] = None,
+    ) -> RiskLevels:
+        """Resolve ORB SL (10% of 14-day Daily ATR), no fixed TP (EOD exit), and lot size."""
+        side = self._direction_value(direction)
+        if side not in ("BUY", "SELL"):
+            raise ValueError(f"Risk Engine requires BUY or SELL, got {side!r}.")
+
+        entry = round(float(entry_price), 5)
+        if entry <= 0:
+            raise ValueError("Risk Engine requires a positive entry price.")
+
+        atr_val = float(daily_atr or 0.0)
+        if atr_val <= 0:
+            raise ValueError("ORB Risk Engine requires a positive 14-day Daily ATR.")
+
+        sl_distance = round(atr_val * float(atr_stop_fraction), 5)
+        if sl_distance <= 0:
+            raise ValueError("ORB stop distance must be positive.")
+
+        stop_loss = round(
+            entry - sl_distance if side == "BUY" else entry + sl_distance, 5
+        )
+        rpct = (
+            float(risk_percent)
+            if risk_percent is not None
+            else float(getattr(settings, "ORB_RISK_PERCENT", 1.0))
+        )
+        budget = (
+            round(float(balance) * (rpct / 100.0), 2)
+            if balance is not None and balance > 0
+            else 0.0
+        )
+        spec = self._spec_for(symbol)
+        contract = float(spec.contract_size)
+        raw_lots = (
+            budget / (sl_distance * contract)
+            if sl_distance > 0 and contract > 0 and budget > 0
+            else 0.0
+        )
+        floored_lots = float(spec.floor_lots(Decimal(str(raw_lots))))
+        executable_lots = max(float(spec.min_lot), floored_lots)
+        lot_size = self.lot_size if self._explicit_lot else executable_lots
+        min_lot_risk = round(float(spec.min_lot) * contract * sl_distance, 2)
+
+        return RiskLevels(
+            symbol=symbol,
+            direction=side,
+            timeframe="5m",
+            entry_price=entry,
+            stop_loss=stop_loss,
+            take_profit_1=None,
+            take_profit_2=None,
+            sl_distance=sl_distance,
+            tp_distance=None,
+            rr_multiple=None,
+            lot_size=lot_size,
+            source="daily_atr14_10pct_orb",
+            swing_count=0,
+            risk_percent=rpct,
+            risk_amount_usd=budget,
+            min_lot_risk_usd=min_lot_risk,
+            raw_lot_size=raw_lots,
+            structural_sl=stop_loss,
+            sl_widened=False,
+        )
+
     def resolve_levels(
         self,
         *,
@@ -353,6 +428,7 @@ class RiskEngine:
         swings: Optional[Sequence[Any]] = None,
         balance: Optional[float] = None,
         risk_percent: Optional[float] = None,
+        daily_atr: Optional[float] = None,
     ) -> RiskLevels:
         """Place SL/TP around the entry supplied by the Signal Engine.
 
@@ -360,6 +436,17 @@ class RiskEngine:
         stop is ATR-buffered and bounded; the entry itself is never re-derived
         or rejected here.
         """
+        tf = str(timeframe or "15m").lower().strip()
+        if tf == "5m" and str(symbol or "").strip().upper() == "US100" and daily_atr is not None:
+            return self.resolve_orb_levels(
+                symbol=symbol,
+                direction=direction,
+                entry_price=entry_price,
+                daily_atr=daily_atr,
+                atr_stop_fraction=float(getattr(settings, "ORB_ATR_STOP_FRACTION", 0.10)),
+                balance=balance,
+                risk_percent=risk_percent,
+            )
         side = self._direction_value(direction)
         if side not in ("BUY", "SELL"):
             raise ValueError(f"Risk Engine requires BUY or SELL, got {side!r}.")
@@ -379,7 +466,6 @@ class RiskEngine:
         )
         effective_gap = min(base_gap, entry * 0.01)
 
-        tf = str(timeframe or "15m").lower().strip()
         if tf != "15m":
             raise ValueError(
                 f"Risk Engine is 15m-only; refusing to place levels on {tf!r}."

@@ -37,10 +37,10 @@ def _signal(db, name: str, strategy_name=None):
     return signal
 
 
-def test_manager_registers_smc_sniper_as_sole_default_strategy():
-    """SMC Sniper is the sole live strategy; SMC_PRO is research-only."""
+def test_manager_registers_smc_sniper_and_orb_default_strategies():
+    """SMC Sniper and US100 5m ORB are registered; SMC_PRO is research-only."""
     names = {s.name for s in StrategyManager().strategies}
-    assert names == {"Strategy A (SMC Sniper)"}
+    assert names == {"Strategy A (SMC Sniper)", "Strategy B (5m ORB Paper)"}
     assert "SMC_PRO" not in names
 
 

@@ -164,7 +164,7 @@ class IngestionService:
                 low=c.low,
                 close=c.close,
                 volume=c.volume,
-                source="twelvedata",
+                source=getattr(c, "source", None) or "twelvedata",
             )
             to_insert.append(candle_model)
 

@@ -4,37 +4,46 @@ export type PairSymbol = 'XAU/USD' | 'US100';
 
 export type AssetFilter = 'ALL' | PairSymbol;
 
-export interface OrbShadowSignal {
+export interface OrbPaperTrade {
   id: string;
   symbol: 'US100' | string;
   strategy: string;
-  mode: 'SHADOW';
+  mode: 'PAPER';
   timeframe: string;
   date: string;
   side: TradeDirection;
+  status: string;
+  size: number;
   entry: number;
   exit: number;
+  current_price: number;
+  stop_loss: number;
+  realized_pnl: number;
+  unrealized_pnl: number;
   R: number;
   exit_reason: string;
+  entry_time?: string | null;
+  exit_time?: string | null;
 }
 
-export interface OrbShadowSummary {
+export interface OrbPaperSummary {
   total_trades: number;
+  open_trades: number;
   win_rate: number;
   total_R: number;
   profit_factor: number;
+  total_realized_pnl: number;
 }
 
-export interface OrbShadowSignalsResponse {
+export interface OrbPaperPerformanceResponse {
   symbol: string;
   strategy: string;
-  mode: 'SHADOW';
-  preregistered_date: string;
-  or_minutes: number;
-  target_R: number | null;
-  stop_type: string;
-  summary: OrbShadowSummary;
-  signals: OrbShadowSignal[];
+  mode: 'PAPER';
+  timeframe: string;
+  stop_rule: string;
+  exit_rule: string;
+  summary: OrbPaperSummary;
+  trades: OrbPaperTrade[];
 }
 
 export interface PerformanceStats {

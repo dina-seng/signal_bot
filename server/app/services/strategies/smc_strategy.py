@@ -80,6 +80,11 @@ class SMCStrategy(BaseStrategy):
     def name(self) -> str:
         return "Strategy A (SMC Sniper)"
 
+    def supports_symbol(self, symbol: str) -> bool:
+        """SMC Sniper evaluates XAU/USD (and research FX), never US100 ORB."""
+        clean = str(symbol or "").strip().upper().replace("%2F", "/")
+        return clean != "US100"
+
     def analyze(
         self,
         symbol: str,

@@ -65,6 +65,7 @@ class PaperOrderCreate(BaseModel):
         default=False,
         description="When True, derive TP from the resolved SL distance at the exact fill price using the configured RR (1:3).",
     )
+    opened_at: Optional[datetime] = Field(default=None, description="Optional explicit open timestamp (UTC)")
 
 
 class PaperTradeResponse(BaseModel):
@@ -124,6 +125,7 @@ class AutoTradeSignalRequest(BaseModel):
     timeframe: str = Field(default="1h")
     account_id: Optional[int] = None
     risk_percent: Optional[float] = Field(default=None, ge=0.01, le=10.0)
+    opened_at: Optional[datetime] = None
 
 
 class PositionSyncReport(BaseModel):

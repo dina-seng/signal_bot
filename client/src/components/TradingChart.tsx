@@ -378,10 +378,19 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       let structData: any = null;
 
       if (requestSymbol === 'US100') {
-        liveQuoteRef.current = null;
-        setFastQuote(null);
-        const orbRes = await quantViewApi.getOrbShadowCandles(120);
-        rawCandles = orbRes.data || [];
+        const tfQuery = selectedTimeframe === '1D' ? '1d' : selectedTimeframe;
+        const [candlesRes, quoteRes] = await Promise.allSettled([
+          quantViewApi.getCandles('US100', tfQuery, 120),
+          quantViewApi.getQuote('US100'),
+        ]);
+        if (candlesRes.status === 'fulfilled') rawCandles = candlesRes.value.data || [];
+        if (
+          quoteRes.status === 'fulfilled' &&
+          selectedSymbolRef.current === requestSymbol &&
+          isQuoteApplicable(quoteRes.value.data, requestSymbol)
+        ) {
+          liveQuoteRef.current = quoteRes.value.data;
+        }
         setIndicatorData(null);
         setLiquidityZones(null);
         setStructureData(null);
@@ -510,9 +519,15 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   );
 
   useEffect(() => {
-    // Clear any previous instrument's quote immediately on symbol change.
+    // Clear any previous instrument's quote immediately on symbol change and snap
+    // to each strategy's primary chart timeframe (5m for US100 ORB, 15m for Gold SMC).
     setFastQuote(null);
     liveQuoteRef.current = isQuoteApplicable(latestQuote, selectedSymbol) ? latestQuote : null;
+    if (selectedSymbol === 'US100') {
+      setSelectedTimeframe((prev) => (prev === '15m' ? '5m' : prev));
+    } else if (selectedSymbol === 'XAU/USD') {
+      setSelectedTimeframe((prev) => (prev === '5m' ? '15m' : prev));
+    }
   }, [selectedSymbol]);
 
   useEffect(() => {
@@ -522,7 +537,6 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   // Fast quote tick from the SAME endpoint/cache the left panel reads.
   const fetchFastQuote = useCallback(async () => {
     const requestSymbol = selectedSymbol;
-    if (requestSymbol === 'US100') return;
     if (isFetchingQuoteRef.current) return;
     isFetchingQuoteRef.current = true;
     try {
@@ -833,11 +847,6 @@ export const TradingChart: React.FC<TradingChartProps> = ({
                   }`}
                 >
                   <span>{sym}</span>
-                  {isOrb && (
-                    <span className="px-1 py-0.2 rounded bg-blue-500/15 text-blue-300 border border-blue-400/30 text-[9px]">
-                      SHADOW
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -868,7 +877,9 @@ export const TradingChart: React.FC<TradingChartProps> = ({
                 {activePosition.direction} OVERLAY ACTIVE
               </span>
               <span className="text-zinc-500 hidden sm:inline">
-                (TP1: {activePosition.take_profit_1 ? formatPrice(selectedSymbol, activePosition.take_profit_1) : '--'})
+                ({activePosition.take_profit_1 && activePosition.take_profit_1 > 0
+                  ? `TP1: ${formatPrice(selectedSymbol, activePosition.take_profit_1)}`
+                  : 'EOD 15:55 ET'})
               </span>
             </div>
           )}

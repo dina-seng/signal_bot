@@ -377,9 +377,10 @@ class PaperOrderExecutor:
         sl = stop_loss if stop_loss is not None else signal.stop_loss
         tp = take_profit_1 if take_profit_1 is not None else signal.take_profit_1
 
-        if sl is None or tp is None:
-            # Cannot validate without risk levels; staleness was still checked.
+        if sl is None:
+            # Cannot validate without stop loss; staleness was still checked.
             return
+        has_tp = tp is not None and float(tp) > 0
 
         if direction == "SELL":
             # For a SELL setup the SL is above entry and TP is below entry.
@@ -396,7 +397,7 @@ class PaperOrderExecutor:
                 )
                 logger.warning(msg)
                 raise ValueError(msg)
-            if current_price < tp:
+            if has_tp and current_price < tp:
                 msg = (
                     f"LIVE PRICE INVALIDATION (SELL): Signal #{signal.id} for "
                     f"{signal.symbol} [{signal.timeframe}] — current price "
@@ -419,7 +420,7 @@ class PaperOrderExecutor:
                 )
                 logger.warning(msg)
                 raise ValueError(msg)
-            if current_price > tp:
+            if has_tp and current_price > tp:
                 msg = (
                     f"LIVE PRICE INVALIDATION (BUY): Signal #{signal.id} for "
                     f"{signal.symbol} [{signal.timeframe}] — current price "
@@ -432,18 +433,22 @@ class PaperOrderExecutor:
     def _assert_execution_slot_available(
         self, db: Session, symbol: str, account_id: Optional[int] = None
     ) -> None:
-        """Per-account single-slot gate.
+        """Per-account single-slot gate (with US100 ORB isolated from Gold SMC).
 
-        Each strategy is routed to its own virtual account (SMC -> primary,
-        SMC_PRO -> ``smc_pro_paper``), so scoping the slot by ``account_id``
-        scopes it per strategy while preserving the legacy single-account
-        behaviour when no account is supplied.
+        Each strategy is routed to its own slot: US100 ORB checks only open
+        US100 trades on the account, while SMC checks non-US100 trades so an
+        open US100 ORB trade and an open XAU/USD SMC trade never block each other.
         """
+        is_orb = str(symbol or "").strip().upper() == "US100"
         stmt = select(PaperTrade.id).where(
             PaperTrade.status.in_(["OPEN", "PARTIALLY_CLOSED"])
         )
         if account_id is not None:
             stmt = stmt.where(PaperTrade.account_id == account_id)
+        if is_orb:
+            stmt = stmt.where(PaperTrade.symbol == "US100")
+        else:
+            stmt = stmt.where(PaperTrade.symbol != "US100")
         scope = f"account #{account_id}" if account_id is not None else "desk"
 
         same_symbol = db.scalars(
@@ -536,58 +541,107 @@ class PaperOrderExecutor:
         else:
             raise ValueError(f"Unsupported order_type '{order.order_type}'. Use MARKET, LIMIT, or STOP.")
 
-        # 4. Dynamic SMC SL/TP. Signal trades carry a 15m structural SL resolved
-        #    by the Risk Engine; manual orders fall back to the Risk Engine.
-        #    Either way the FINAL stop is re-checked against the MIN_SL_POINTS
-        #    buffer from the actual fill — a 1-point suicide stop cannot be
-        #    persisted. TP stays exactly 1:3 from the buffered stop distance.
-        sl = order.stop_loss
-        if sl is None:
-            if signal is not None:
-                levels = self.resolve_signal_levels(
-                    db, signal, exec_entry,
-                    signal.timeframe or "15m", pip_size,
-                )
-                sl = levels.stop_loss
-            else:
-                risk_res = self.risk_engine.calculate_trade_risk(
-                    symbol=order.symbol,
-                    direction=order.direction,
-                    entry_price=exec_entry,
-                    account_balance=account.balance,
-                    risk_percent=order.risk_percent or settings.MAX_RISK_PERCENT,
-                )
-                sl = risk_res.stop_loss
-        if sl is None:
-            raise ValueError("Dynamic execution requires a resolved stop loss.")
-
-        sl, sl_distance, widened = RiskEngine.apply_min_sl_buffer(
-            order.direction, exec_entry, sl, symbol=order.symbol
-        )
-        if sl_distance <= 0:
-            raise ValueError("Invalid stop distance: entry and stop loss are equal.")
-        rr = float(settings.MIN_RR_TP1)
-        tp_distance = sl_distance * rr
-        tp1 = round(
-            exec_entry + tp_distance
-            if order.direction == SignalDirection.BUY
-            else exec_entry - tp_distance,
-            5,
-        )
-        tp2 = None  # one final 3R target
-        if widened:
-            logger.warning(
-                f"SL widened to minimum buffer of {MIN_SL_POINTS:g} points at execution "
-                f"for {order.symbol}: entry={exec_entry:.5f} SL={sl:.5f} TP={tp1:.5f}"
+        is_orb = (
+            str(order.symbol or "").strip().upper() == "US100"
+            and (
+                (signal is not None and signal_lifecycle.normalize_strategy_name(signal.strategy_name) == signal_lifecycle.US100_ORB_STRATEGY_NAME)
+                or order.take_profit_1 is None
+                or float(order.take_profit_1 or 0.0) <= 0.0
             )
-
-        # 5. Fixed 0.01 lot for every paper trade — no risk-based sizing.
-        lots = FIXED_LOT_SIZE
-        logger.info(
-            f"PAPER SIZING [dynamic-smc] {order.symbol}: entry={exec_entry:.5f} "
-            f"lot={lots:.4f} SL={sl:.5f} ({sl_distance:.2f} pts) TP={tp1:.5f} "
-            f"RR={rr:g}"
         )
+
+        # 4. Dynamic SL/TP.
+        if is_orb:
+            # ORB Strategy: 10% 14-day Daily ATR stop loss, no fixed TP (hold until 15:55 ET EOD).
+            orb_spec = get_broker_spec(symbol="US100")
+            raw_sl = order.stop_loss if order.stop_loss is not None else (signal.stop_loss if signal is not None else None)
+            if raw_sl is None:
+                raise ValueError("US100 ORB execution requires a resolved 10% Daily ATR stop loss.")
+            sl = round(float(raw_sl), 5)
+            # Keep exact SL distance from fill price if signal specified SL relative to entry
+            if signal is not None and signal.entry_price and signal.stop_loss:
+                sl_dist = abs(float(signal.entry_price) - float(signal.stop_loss))
+                if sl_dist > 0:
+                    sl = round(
+                        exec_entry - sl_dist
+                        if order.direction == SignalDirection.BUY
+                        else exec_entry + sl_dist,
+                        5,
+                    )
+            sl_distance = abs(exec_entry - sl)
+            if sl_distance <= 0:
+                raise ValueError("Invalid ORB stop distance: entry and stop loss are equal.")
+            tp1 = 0.0  # Sentinel for No Fixed TP (Hold until 15:55 ET EOD)
+            tp2 = None
+
+            if order.position_size is not None:
+                lots = float(orb_spec.floor_lots(Decimal(str(order.position_size))))
+                lots = max(float(orb_spec.min_lot), lots)
+            else:
+                rpct = float(order.risk_percent or getattr(settings, "ORB_RISK_PERCENT", 1.0))
+                budget = float(account.balance) * (rpct / 100.0)
+                raw_lots = Decimal(str(budget)) / (Decimal(str(sl_distance)) * orb_spec.contract_size)
+                lots = max(float(orb_spec.min_lot), float(orb_spec.floor_lots(raw_lots)))
+
+            used_broker_profile = orb_spec.name
+            logger.info(
+                f"PAPER SIZING [us100-orb] {order.symbol}: entry={exec_entry:.2f} "
+                f"lot={lots:.2f} SL={sl:.2f} ({sl_distance:.2f} pts, 10% Daily ATR) TP=EOD(15:55 ET)"
+            )
+        else:
+            # Dynamic SMC SL/TP. Signal trades carry a 15m structural SL resolved
+            # by the Risk Engine; manual orders fall back to the Risk Engine.
+            # Either way the FINAL stop is re-checked against the MIN_SL_POINTS
+            # buffer from the actual fill — a 1-point suicide stop cannot be
+            # persisted. TP stays exactly 1:3 from the buffered stop distance.
+            sl = order.stop_loss
+            if sl is None:
+                if signal is not None:
+                    levels = self.resolve_signal_levels(
+                        db, signal, exec_entry,
+                        signal.timeframe or "15m", pip_size,
+                    )
+                    sl = levels.stop_loss
+                else:
+                    risk_res = self.risk_engine.calculate_trade_risk(
+                        symbol=order.symbol,
+                        direction=order.direction,
+                        entry_price=exec_entry,
+                        account_balance=account.balance,
+                        risk_percent=order.risk_percent or settings.MAX_RISK_PERCENT,
+                    )
+                    sl = risk_res.stop_loss
+            if sl is None:
+                raise ValueError("Dynamic execution requires a resolved stop loss.")
+
+            sl, sl_distance, widened = RiskEngine.apply_min_sl_buffer(
+                order.direction, exec_entry, sl, symbol=order.symbol
+            )
+            if sl_distance <= 0:
+                raise ValueError("Invalid stop distance: entry and stop loss are equal.")
+            rr = float(settings.MIN_RR_TP1)
+            tp_distance = sl_distance * rr
+            tp1 = round(
+                exec_entry + tp_distance
+                if order.direction == SignalDirection.BUY
+                else exec_entry - tp_distance,
+                5,
+            )
+            tp2 = None  # one final 3R target
+            if widened:
+                logger.warning(
+                    f"SL widened to minimum buffer of {MIN_SL_POINTS:g} points at execution "
+                    f"for {order.symbol}: entry={exec_entry:.5f} SL={sl:.5f} TP={tp1:.5f}"
+                )
+
+            # 5. Fixed 0.01 lot for every SMC paper trade — no risk-based sizing.
+            lots = FIXED_LOT_SIZE
+            used_broker_profile = self.broker_spec.name
+            logger.info(
+                f"PAPER SIZING [dynamic-smc] {order.symbol}: entry={exec_entry:.5f} "
+                f"lot={lots:.4f} SL={sl:.5f} ({sl_distance:.2f} pts) TP={tp1:.5f} "
+                f"RR={rr:g}"
+            )
 
         # 6. Margin Validation
         req_margin = self.account_manager.calculate_required_margin(
@@ -605,7 +659,9 @@ class PaperOrderExecutor:
         margin_allocated = req_margin if status == "OPEN" else 0.0
 
         # 7. Save Paper Position to DB
-        now = datetime.now(timezone.utc)
+        now = order.opened_at or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
         paper_trade = PaperTrade(
             account_id=account.id,
             signal_id=order.signal_id,
@@ -613,7 +669,7 @@ class PaperOrderExecutor:
             direction=order.direction.value,
             order_type=order_type,
             status=status,
-            broker_profile=self.broker_spec.name,
+            broker_profile=used_broker_profile,
             target_entry_price=target_entry,
             entry_price=exec_entry,
             current_price=mkt_price,
@@ -764,6 +820,38 @@ class PaperOrderExecutor:
         entry_timeframe = (
             str(target_signal.timeframe or request.timeframe or "15m").lower().strip()
         )
+        is_orb_signal = (
+            str(target_signal.symbol or "").strip().upper() == "US100"
+            and signal_lifecycle.normalize_strategy_name(target_signal.strategy_name)
+            == signal_lifecycle.US100_ORB_STRATEGY_NAME
+        )
+
+        if is_orb_signal:
+            sl_val = float(target_signal.stop_loss or 0.0)
+            if sl_val <= 0:
+                raise ValueError(f"ORB Signal #{target_signal.id} missing stop_loss.")
+            self.validate_signal_before_execution(
+                db=db,
+                signal=target_signal,
+                current_price=live_price,
+                stop_loss=sl_val,
+                take_profit_1=None,
+            )
+            order = PaperOrderCreate(
+                account_id=request.account_id,
+                symbol=target_signal.symbol,
+                direction=SignalDirection(target_signal.direction),
+                order_type="MARKET",
+                signal_id=target_signal.id,
+                risk_percent=request.risk_percent or float(getattr(settings, "ORB_RISK_PERCENT", 1.0)),
+                stop_loss=sl_val,
+                take_profit_1=None,
+                take_profit_2=None,
+                opened_at=request.opened_at,
+            )
+            trade = self.execute_order(db=db, order=order, current_market_price=live_price)
+            return self._ensure_auto_trade_open(db, trade, live_price)
+
         pip_size = self.risk_engine.get_pip_size(target_signal.symbol)
         levels = self.resolve_signal_levels(
             db=db,

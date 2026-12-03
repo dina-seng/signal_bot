@@ -78,6 +78,15 @@ ASSET_CONFIG: Dict[str, AssetConfig] = {
         contract_size=1.0,  # 1 lot = 1 share
         description="Invesco QQQ Trust (Nasdaq-100 ETF); 1 lot = 1 share",
     ),
+    "US100": AssetConfig(
+        symbol="US100",
+        pip_size=0.25,
+        min_sl_pips=4.0,     # 1.00 index point minimum
+        max_sl_pips=2000.0,  # 500.0 index points maximum
+        spread_pips=4.0,     # 1.00 index point spread
+        contract_size=1.0,   # $1 per point per 1.0 contract (Capital.com CFD)
+        description="Nasdaq 100 Index CFD (Capital.com)",
+    ),
 }
 
 

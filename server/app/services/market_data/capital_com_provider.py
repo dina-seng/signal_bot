@@ -25,6 +25,7 @@ from app.core.capital_config import (
 from app.core.config import settings
 from app.core.logging import logger
 from app.schemas.candle import CandleCreate
+from app.schemas.market import QuoteResponse
 from app.services.market_data.base import BaseMarketDataProvider
 from app.services.market_data.freshness import ensure_utc_datetime, get_timeframe_delta
 from app.services.market_data.symbols import (
@@ -650,4 +651,52 @@ class CapitalComProvider(BaseMarketDataProvider):
             timeframe=timeframe,
             limit=count,
             drop_unclosed=True,
+        )
+
+    async def fetch_quote(self, symbol: str) -> Optional[QuoteResponse]:
+        """Fetch latest quote for US100 from Capital.com REST prices endpoint."""
+        epic = self._resolve_epic(symbol)
+        raw_prices = await asyncio.to_thread(
+            self._request_prices,
+            epic=epic,
+            resolution="MINUTE_5",
+            max_bars=2,
+        )
+        if not raw_prices:
+            return None
+
+        latest = raw_prices[-1]
+        close_field = latest.get("closePrice") or {}
+        bid = close_field.get("bid") if isinstance(close_field, dict) else None
+        ask = close_field.get("ask") if isinstance(close_field, dict) else None
+        mid = self._extract_price(close_field)
+        if mid is None or mid <= 0:
+            return None
+
+        high_val = self._extract_price(latest.get("highPrice"))
+        low_val = self._extract_price(latest.get("lowPrice"))
+        vol_raw = latest.get("lastTradedVolume")
+        ts_raw = latest.get("snapshotTimeUTC") or latest.get("snapshotTime")
+        if ts_raw:
+            parsed_ts = pd.to_datetime(ts_raw, utc=True, errors="coerce")
+            ts_dt = (
+                parsed_ts.to_pydatetime()
+                if pd.notna(parsed_ts)
+                else datetime.now(timezone.utc)
+            )
+        else:
+            ts_dt = datetime.now(timezone.utc)
+
+        return QuoteResponse(
+            symbol=epic,
+            price=float(mid),
+            bid=float(bid) if bid is not None else None,
+            ask=float(ask) if ask is not None else None,
+            high=float(high_val) if high_val is not None else None,
+            low=float(low_val) if low_val is not None else None,
+            volume=float(vol_raw) if vol_raw is not None else 0.0,
+            timestamp=ts_dt,
+            source="capital_com",
+            provider="capital_com",
+            provider_symbol=epic,
         )

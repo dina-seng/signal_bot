@@ -45,6 +45,10 @@ class BaseStrategy(ABC):
         """Human-readable strategy identifier (e.g. 'SMC Confluence')."""
         ...
 
+    def supports_symbol(self, symbol: str) -> bool:
+        """Return True if this strategy evaluates the given canonical symbol."""
+        return True
+
     @abstractmethod
     def analyze(
         self,

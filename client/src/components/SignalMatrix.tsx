@@ -7,13 +7,12 @@ import {
   SlidersHorizontal,
   TrendingUp,
   TrendingDown,
-  Shield,
 } from 'lucide-react';
-import { TradeSignal, PairSymbol, AssetFilter, OrbShadowSignalsResponse } from '../types';
+import { TradeSignal, PairSymbol, AssetFilter, OrbPaperPerformanceResponse } from '../types';
 import { ConfluenceCard } from './ConfluenceCard';
 import { Card } from './Card';
 import { AppConfig, BackendQuote } from '../services/api';
-import { formatPrice } from '../utils/formatters';
+import { formatPrice, formatPnL } from '../utils/formatters';
 
 interface SignalMatrixProps {
   signals: TradeSignal[];
@@ -28,7 +27,7 @@ interface SignalMatrixProps {
   quote?: BackendQuote | null;
   assetFilter?: AssetFilter;
   onAssetFilterChange?: (filter: AssetFilter) => void;
-  orbShadowData?: OrbShadowSignalsResponse | null;
+  orbPaperData?: OrbPaperPerformanceResponse | null;
 }
 
 type TickDirection = 'up' | 'down' | null;
@@ -46,7 +45,7 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
   quote,
   assetFilter = 'ALL',
   onAssetFilterChange,
-  orbShadowData,
+  orbPaperData,
 }) => {
   // Honest provenance: provider labels are minute-rounded, so "updated" means the
   // last time we actually fetched, not the provider minute label.
@@ -124,8 +123,8 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
   const activeSignals = signals.filter((s) => s.symbol === 'XAU/USD');
   const showSmc = assetFilter === 'ALL' || assetFilter === 'XAU/USD';
   const showOrb = assetFilter === 'ALL' || assetFilter === 'US100';
-  const orbSignals = orbShadowData?.signals || [];
-  const orbSummary = orbShadowData?.summary;
+  const orbTrades = orbPaperData?.trades || [];
+  const orbSummary = orbPaperData?.summary;
 
   return (
     <div className="space-y-4 w-full min-w-0 overflow-hidden">
@@ -162,7 +161,7 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
         </span>
 
         <span className="flex-shrink-0 px-2 sm:px-2.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono bg-blue-500/10 text-blue-300 border border-blue-500/25 flex items-center gap-1.5">
-          US100 &bull; ORB Shadow
+          US100 &bull; 5m ORB
         </span>
 
         {appConfig?.smc_allow_short !== true && (
@@ -185,7 +184,7 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
             >
               <option value="ALL">All Assets (XAU/USD + US100)</option>
               <option value="XAU/USD">XAU/USD (SMC Gold)</option>
-              <option value="US100">US100 (ORB Shadow)</option>
+              <option value="US100">US100 (5m ORB)</option>
             </select>
           )}
           {onTriggerScan && (
@@ -246,7 +245,7 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
         )
       )}
 
-      {/* US100 5m ORB Shadow Card (Blue Accent + SHADOW Badge, strictly read-only) */}
+      {/* US100 5m ORB Live Paper Card */}
       {showOrb && (
         <Card
           glowOnHover="blue"
@@ -264,9 +263,9 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
                 <span className="rounded-md bg-blue-500/10 border border-blue-400/30 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-300">
                   5M ORB
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/15 border border-blue-400/40 px-2 py-0.5 font-mono text-[10px] font-bold text-blue-300 tracking-wide">
-                  <Shield className="w-3 h-3 text-blue-400" />
-                  SHADOW
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300 tracking-wide">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  PAPER LIVE
                 </span>
               </div>
 
@@ -280,11 +279,16 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
               )}
             </div>
 
-            {/* Pre-registered Stats Strip */}
+            {/* Live Paper Stats Strip (computed from paper_trades DB) */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
               <div className="rounded-lg bg-zinc-950/60 border border-white/5 px-2.5 py-1.5">
                 <span className="text-[10px] text-zinc-500 block">Trades</span>
-                <span className="text-white font-bold">{orbSummary?.total_trades ?? 0}</span>
+                <span className="text-white font-bold">
+                  {orbSummary?.total_trades ?? 0}
+                  {(orbSummary?.open_trades ?? 0) > 0 ? (
+                    <span className="text-[10px] text-cyan-300 ml-1">({orbSummary?.open_trades} open)</span>
+                  ) : null}
+                </span>
               </div>
               <div className="rounded-lg bg-zinc-950/60 border border-white/5 px-2.5 py-1.5">
                 <span className="text-[10px] text-zinc-500 block">Win Rate</span>
@@ -292,7 +296,7 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
               </div>
               <div className="rounded-lg bg-zinc-950/60 border border-white/5 px-2.5 py-1.5">
                 <span className="text-[10px] text-zinc-500 block">Net R</span>
-                <span className={`font-bold ${(orbSummary?.total_R ?? 0) >= 0 ? 'text-blue-300' : 'text-rose-400'}`}>
+                <span className={`font-bold ${(orbSummary?.total_R ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {(orbSummary?.total_R ?? 0) >= 0 ? '+' : ''}{(orbSummary?.total_R ?? 0).toFixed(2)} R
                 </span>
               </div>
@@ -302,49 +306,55 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
               </div>
             </div>
 
-            {/* Latest Shadow Trades */}
-            {orbSignals.length === 0 ? (
+            {/* Recent ORB Paper Trades */}
+            {orbTrades.length === 0 ? (
               <div className="rounded-xl bg-blue-950/20 border border-blue-500/20 p-4 text-center font-mono">
                 <p className="text-xs text-blue-200 font-semibold">
-                  Pre-Registered Shadow Mode Active (Since {orbShadowData?.preregistered_date || '2026-12-03'})
+                  US100 5m ORB Paper Strategy Active (09:35&ndash;11:30 ET Entry Gate)
                 </p>
                 <p className="text-[11px] text-zinc-400 mt-1">
-                  Awaiting first completed post-registration NY session (`N=5`, `TP=3.0R`, `range_opposite`). Read-only, zero live execution.
+                  Awaiting confirmed NY RTH Opening Range Breakout setup (10% 14d Daily ATR SL &bull; EOD 15:55 ET exit).
                 </p>
               </div>
             ) : (
               <div className="space-y-2">
-                {orbSignals.slice(0, 5).map((sig) => {
-                  const isBuy = sig.side === 'BUY';
+                {orbTrades.slice(0, 5).map((trade) => {
+                  const isBuy = trade.side === 'BUY';
+                  const isOpen = trade.status === 'OPEN' || trade.status === 'PARTIALLY_CLOSED';
+                  const pnlValue = isOpen ? trade.unrealized_pnl : trade.realized_pnl;
+                  const pnlMeta = formatPnL(pnlValue);
                   return (
                     <div
-                      key={sig.id}
+                      key={trade.id}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-blue-950/20 border border-blue-500/20 px-3 py-2 font-mono text-[11px]"
                     >
                       <div className="flex items-center gap-2">
-                        <span className="text-zinc-400">{sig.date}</span>
+                        <span className="text-zinc-400">{trade.date}</span>
                         <span
                           className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${
                             isBuy
-                              ? 'bg-blue-500/15 text-blue-300 border-blue-400/30'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
                               : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
                           }`}
                         >
                           {isBuy ? <TrendingUp className="w-2.5 h-2.5" /> : <TrendingDown className="w-2.5 h-2.5" />}
-                          {sig.side}
+                          {trade.side}
                         </span>
                         <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-400/30 text-[9px] font-bold">
-                          SHADOW
+                          {isOpen ? 'OPEN' : 'PAPER'}
                         </span>
                       </div>
                       <div className="flex items-center gap-3 text-right">
                         <span className="text-zinc-400">
-                          {formatPrice('US100', sig.entry)} &rarr; {formatPrice('US100', sig.exit)}
+                          {formatPrice('US100', trade.entry)} &rarr; {formatPrice('US100', isOpen ? trade.current_price : trade.exit)}
                         </span>
-                        <span className={`font-bold ${sig.R >= 0 ? 'text-blue-300' : 'text-rose-400'}`}>
-                          {sig.R >= 0 ? '+' : ''}{sig.R.toFixed(2)} R
+                        <span className={`font-bold ${pnlMeta.colorClass}`}>
+                          {pnlMeta.formatted}
                         </span>
-                        <span className="text-[10px] text-zinc-400">{sig.exit_reason}</span>
+                        <span className={`font-bold ${trade.R >= 0 ? 'text-blue-300' : 'text-rose-400'}`}>
+                          {trade.R >= 0 ? '+' : ''}{trade.R.toFixed(2)} R
+                        </span>
+                        <span className="text-[10px] text-zinc-400">{trade.exit_reason}</span>
                       </div>
                     </div>
                   );
@@ -353,8 +363,8 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
             )}
 
             <div className="flex items-center justify-between text-[10px] font-mono text-blue-300/80 pt-1 border-t border-white/[0.06]">
-              <span>Nasdaq 100 CFD &bull; N=5 ORB</span>
-              <span>&#9888;&#65039; SHADOW MODE - NO LIVE EXECUTION</span>
+              <span>Nasdaq 100 CFD &bull; Capital.com 5m ORB</span>
+              <span>10% Daily ATR SL &bull; EOD 15:55 ET</span>
             </div>
           </div>
         </Card>

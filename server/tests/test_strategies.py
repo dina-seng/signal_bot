@@ -121,10 +121,11 @@ class TestStrategyArchitecture:
         manager = StrategyManager()
         names = [s.name for s in manager.strategies]
         assert "Strategy A (SMC Sniper)" in names
+        assert "Strategy B (5m ORB Paper)" in names
         # SMC_PRO (Pine mirror) is intentionally NOT registered: the tradeable
         # variant was rejected on risk grounds and the mirror is research-only.
         assert "SMC_PRO" not in names
-        assert len(names) == 1
+        assert len(names) == 2
 
     def test_strategy_manager_runs_registered_strategy(self):
         manager = StrategyManager()

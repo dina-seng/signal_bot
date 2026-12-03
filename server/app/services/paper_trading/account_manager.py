@@ -76,6 +76,10 @@ class VirtualAccountManager:
             # 1 standard lot of Gold = 100 oz
             contract_size = 100.0
             return round((lots * contract_size * price) / lev, 2)
+        elif sym in ("US100", "NAS100", "NDX"):
+            # Capital.com US100 CFD: 1.0 contract = $1/point
+            contract_size = 1.0
+            return round((lots * contract_size * price) / lev, 2)
         elif sym.startswith("USD/"):
             # Base currency is USD (e.g. USD/JPY, USD/CHF, USD/CAD) -> 1 lot = $100,000 USD
             return round((lots * 100000.0) / lev, 2)
@@ -196,10 +200,17 @@ class VirtualAccountManager:
         from app.services.signals.lifecycle import (
             DEFAULT_STRATEGY_NAME,
             SMC_PRO_STRATEGY_NAME,
+            US100_ORB_STRATEGY_NAME,
             normalize_strategy_name,
         )
 
         strategy = normalize_strategy_name(strategy_name)
+        if strategy == US100_ORB_STRATEGY_NAME:
+            primary = self.get_active_account(db)
+            if primary is not None:
+                return primary
+            return self.get_or_create_default_account(db)
+
         mapped_id = settings.STRATEGY_ACCOUNT_IDS.get(strategy)
         if mapped_id is not None:
             mapped = db.get(VirtualAccount, mapped_id)

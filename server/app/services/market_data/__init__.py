@@ -6,6 +6,7 @@ from app.core.config import settings
 from app.core.logging import logger
 
 from app.services.market_data.base import BaseMarketDataProvider
+from app.services.market_data.capital_com_provider import CapitalComProvider
 from app.services.market_data.twelvedata_provider import TwelveDataProvider
 from app.services.market_data.mock_provider import MockMarketDataProvider
 from app.services.market_data.ingestion import IngestionService
@@ -62,13 +63,20 @@ def get_market_data_provider(
     return TwelveDataProvider(api_key=api_key, http_client=http_client)
 
 
+def get_orb_market_data_provider() -> CapitalComProvider:
+    """Return the Capital.com provider dedicated to US100 5m/1d ORB market data."""
+    return CapitalComProvider()
+
+
 __all__ = [
     "BaseMarketDataProvider",
+    "CapitalComProvider",
     "TwelveDataProvider",
     "MockMarketDataProvider",
     "IngestionService",
     "resample_ohlc",
     "get_market_data_provider",
+    "get_orb_market_data_provider",
     "DEFAULT_STALENESS_THRESHOLDS",
     "TIMEFRAME_DELTAS",
     "StalenessCheckResult",

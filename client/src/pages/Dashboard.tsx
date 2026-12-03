@@ -15,7 +15,7 @@ import {
   NavigationTab,
   PairSymbol,
   AssetFilter,
-  OrbShadowSignalsResponse,
+  OrbPaperPerformanceResponse,
   TradeSignal,
   Position,
   ClosedTrade,
@@ -66,7 +66,7 @@ export const Dashboard: React.FC = () => {
   const [riskStatus, setRiskStatus] = useState<RiskStatus>(initialRiskStatus);
   const [selectedChartSymbol, setSelectedChartSymbol] = useState<PairSymbol>('XAU/USD');
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('ALL');
-  const [orbShadowData, setOrbShadowData] = useState<OrbShadowSignalsResponse | null>(null);
+  const [orbPaperData, setOrbPaperData] = useState<OrbPaperPerformanceResponse | null>(null);
   const [livePrices, setLivePrices] = useState<Record<string, number>>({});
   const [latestQuote, setLatestQuote] = useState<BackendQuote | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
@@ -726,12 +726,12 @@ export const Dashboard: React.FC = () => {
     }
   }, [fetchLiveQuotes, fetchAccountAndPositions, fetchSignalsAndPrices, fetchNewsAndRisk, signOut]);
 
-  const fetchOrbShadow = useCallback(async () => {
+  const fetchOrbPaper = useCallback(async () => {
     try {
-      const res = await quantViewApi.getOrbShadowSignals();
-      setOrbShadowData(res.data);
+      const res = await quantViewApi.getOrbPaperPerformance();
+      setOrbPaperData(res.data);
     } catch {
-      // Read-only shadow feed is best-effort; never block main XAU/USD SMC dashboard.
+      // Best-effort refresh; never block primary dashboard.
     }
   }, []);
 
@@ -739,7 +739,7 @@ export const Dashboard: React.FC = () => {
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await Promise.allSettled([fetchSnapshot(), fetchOrbShadow()]);
+      await Promise.allSettled([fetchSnapshot(), fetchOrbPaper()]);
       addToast('success', 'Terminal Synchronized', 'Fetched latest data from FastAPI backend.');
     } finally {
       setIsRefreshing(false);
@@ -755,7 +755,7 @@ export const Dashboard: React.FC = () => {
       setIsInitialLoading(true);
       try {
         // Config arrives inside the same snapshot response.
-        await Promise.allSettled([fetchSnapshot(), fetchOrbShadow()]);
+        await Promise.allSettled([fetchSnapshot(), fetchOrbPaper()]);
       } finally {
         if (isMounted) {
           setIsInitialLoading(false);
@@ -769,7 +769,7 @@ export const Dashboard: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [fetchSnapshot]);
+  }, [fetchSnapshot, fetchOrbPaper]);
 
   // One poll loop for the whole dashboard, cadence driven by backend config.
   // A single GET replaces the former 15s/30s/60s GET waterfall.
@@ -785,6 +785,7 @@ export const Dashboard: React.FC = () => {
       }
       quantViewApi.sendPresenceHeartbeat();
       fetchSnapshot();
+      fetchOrbPaper();
       setPollCountdown(pollSeconds);
     };
 
@@ -811,7 +812,7 @@ export const Dashboard: React.FC = () => {
       clearInterval(countdownTimer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [fetchSnapshot, pollSeconds]);
+  }, [fetchSnapshot, fetchOrbPaper, pollSeconds]);
 
   // Per-pair notification toggle
   const handleToggleNotify = (id: string, symbol: PairSymbol, currentVal: boolean) => {
@@ -1244,7 +1245,7 @@ export const Dashboard: React.FC = () => {
                     executedSymbols={positions.map((p) => p.symbol)}
                     assetFilter={assetFilter}
                     onAssetFilterChange={setAssetFilter}
-                    orbShadowData={orbShadowData}
+                    orbPaperData={orbPaperData}
                   />
                 </GlassCard>
 
@@ -1265,7 +1266,7 @@ export const Dashboard: React.FC = () => {
                 <ActivePositionsTable
                   positions={positions}
                   closedTrades={closedTrades}
-                  orbShadowSignals={orbShadowData?.signals || []}
+                  orbPaperTrades={orbPaperData?.trades || []}
                   isLoading={isInitialLoading}
                   onClosePosition={handleClosePosition}
                 />
@@ -1321,7 +1322,7 @@ export const Dashboard: React.FC = () => {
                   executedSymbols={positions.map((p) => p.symbol)}
                   assetFilter={assetFilter}
                   onAssetFilterChange={setAssetFilter}
-                  orbShadowData={orbShadowData}
+                  orbPaperData={orbPaperData}
                 />
               </GlassCard>
               <GlassCard id="chart-section" className="order-2 w-full min-w-0" glowColor="cyan">
@@ -1343,7 +1344,7 @@ export const Dashboard: React.FC = () => {
                 <ActivePositionsTable
                   positions={positions}
                   closedTrades={closedTrades}
-                  orbShadowSignals={orbShadowData?.signals || []}
+                  orbPaperTrades={orbPaperData?.trades || []}
                   isLoading={isInitialLoading}
                   onClosePosition={handleClosePosition}
                 />

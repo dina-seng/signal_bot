@@ -42,17 +42,17 @@ class PaperSummaryResponse(BaseModel):
     as_of: datetime
 
 
-def _resolve_live_tick(db: Session) -> Tuple[Optional[float], str]:
+def _resolve_live_tick(db: Session, symbol: str = "XAU/USD") -> Tuple[Optional[float], str]:
     """Resolve one price tick: live quote cache first, last closed candle as fallback."""
     from app.api.v1.market import get_cached_quote
 
-    quote = get_cached_quote("XAU/USD")
+    quote = get_cached_quote(symbol)
     if quote and quote.price and quote.price > 0 and not quote.is_stale:
         return float(quote.price), "quote"
 
     last_candle = db.scalars(
         select(Candle)
-        .where(Candle.symbol == "XAU/USD")
+        .where(Candle.symbol == symbol)
         .order_by(desc(Candle.timestamp))
         .limit(1)
     ).first()
@@ -61,22 +61,27 @@ def _resolve_live_tick(db: Session) -> Tuple[Optional[float], str]:
     return None, "stored"
 
 
-def _mark_trade_entities_to_tick(trades: List[PaperTrade], price: float) -> None:
+def _mark_trade_entities_to_tick(
+    trades: List[PaperTrade], price: float, symbol: str = "XAU/USD"
+) -> None:
     """Write the shared tick into the ORM entities that feed account equity."""
-    pip_size = RiskEngine.get_pip_size("XAU/USD")
-    pip_value = RiskEngine.get_pip_value_per_lot("XAU/USD")
+    from app.services.paper_trading.broker_spec import get_broker_spec
+
+    pip_size = RiskEngine.get_pip_size(symbol)
     for t in trades:
-        if t.symbol != "XAU/USD" or t.status not in _OPEN_TRADE_STATUSES:
+        if t.symbol != symbol or t.status not in _OPEN_TRADE_STATUSES:
             continue
         t.current_price = price
         direction = getattr(t.direction, "value", t.direction)
-        pips = (
-            (price - t.entry_price) / pip_size
-            if direction == "BUY"
-            else (t.entry_price - price) / pip_size
-        )
+        delta = price - t.entry_price if direction == "BUY" else t.entry_price - price
+        pips = delta / pip_size if pip_size > 0 else delta
+        profile = getattr(t, "broker_profile", None)
+        try:
+            spec = get_broker_spec(profile) if profile else get_broker_spec(symbol=symbol)
+        except ValueError:
+            spec = get_broker_spec(symbol=symbol)
         t.pnl_pips = round(pips, 1)
-        t.unrealized_pnl = round(pips * pip_value * t.remaining_position_size, 2)
+        t.unrealized_pnl = round(delta * float(spec.contract_size) * t.remaining_position_size, 2)
 
 
 def _sync_paper_state_to_live_tick(
@@ -100,16 +105,28 @@ def _sync_paper_state_to_live_tick(
             )
         ).all()
     )
-    tick_price, tick_source = _resolve_live_tick(db)
+    tick_price, tick_source = _resolve_live_tick(db, "XAU/USD")
+    changed = False
     if tick_price is not None:
-        _mark_trade_entities_to_tick(trades, tick_price)
+        _mark_trade_entities_to_tick(trades, tick_price, symbol="XAU/USD")
+        changed = True
+
+    if any(t.symbol == "US100" for t in trades):
+        orb_price, _ = _resolve_live_tick(db, "US100")
+        if orb_price is not None:
+            _mark_trade_entities_to_tick(trades, orb_price, symbol="US100")
+            changed = True
+
+    if changed:
         db.commit()
     return account, trades, tick_price, tick_source
 
 
 def _normalize_symbol(symbol: str) -> str:
-    """Normalize currency pair symbol string."""
+    """Normalize currency pair / index symbol string."""
     clean_symbol = symbol.replace("%2F", "/").strip()
+    if clean_symbol.upper() == "US100":
+        return "US100"
     if clean_symbol in settings.SUPPORTED_SYMBOLS:
         return clean_symbol
     for s in settings.SUPPORTED_SYMBOLS:
@@ -247,45 +264,36 @@ def _mark_positions_with_quote(db: Session, positions: List[PaperTradeResponse])
     if not positions:
         return positions
 
-    from app.api.v1.market import get_cached_quote
+    from app.services.paper_trading.broker_spec import get_broker_spec
 
     open_statuses = {"OPEN", "PARTIALLY_CLOSED"}
-    quote = get_cached_quote("XAU/USD")
-    quote_usable = bool(quote and quote.price > 0 and not quote.is_stale)
-
-    candle_close: Optional[float] = None
-    if not quote_usable:
-        last_candle = db.scalars(
-            select(Candle)
-            .where(Candle.symbol == "XAU/USD")
-            .order_by(desc(Candle.timestamp))
-            .limit(1)
-        ).first()
-        if last_candle is not None and float(last_candle.close) > 0:
-            candle_close = float(last_candle.close)
+    ticks: Dict[str, Tuple[Optional[float], str]] = {}
 
     for pos in positions:
         pos.price_source = pos.price_source or "stored"
-        if pos.symbol != "XAU/USD" or pos.status not in open_statuses:
+        if pos.symbol not in ("XAU/USD", "US100") or pos.status not in open_statuses:
             continue
 
-        if quote_usable:
-            price = float(quote.price)
-            pos.price_source = "quote"
-        elif candle_close is not None:
-            price = candle_close
-            pos.price_source = "candle"
-        else:
+        if pos.symbol not in ticks:
+            ticks[pos.symbol] = _resolve_live_tick(db, pos.symbol)
+        price, tick_src = ticks[pos.symbol]
+        if price is None:
             continue
 
+        pos.price_source = tick_src
         pos.current_price = price
         pip_size = RiskEngine.get_pip_size(pos.symbol)
-        pip_value = RiskEngine.get_pip_value_per_lot(pos.symbol)
+        profile = getattr(pos, "broker_profile", None)
+        try:
+            spec = get_broker_spec(profile) if profile else get_broker_spec(symbol=pos.symbol)
+        except ValueError:
+            spec = get_broker_spec(symbol=pos.symbol)
         if pip_size > 0:
             direction = getattr(pos.direction, "value", pos.direction)
-            pips = (price - pos.entry_price) / pip_size if direction == "BUY" else (pos.entry_price - price) / pip_size
+            delta = price - pos.entry_price if direction == "BUY" else pos.entry_price - price
+            pips = delta / pip_size
             pos.pnl_pips = round(pips, 1)
-            pos.unrealized_pnl = round(pips * pip_value * pos.remaining_position_size, 2)
+            pos.unrealized_pnl = round(delta * float(spec.contract_size) * pos.remaining_position_size, 2)
     return positions
 
 
@@ -378,3 +386,93 @@ def get_portfolio_performance(
         return service.get_portfolio_performance(db=db, account_id=account_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/orb/performance")
+def get_orb_paper_performance(
+    limit: int = Query(50, ge=1, le=200),
+    account_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    service: PaperTradingService = Depends(get_paper_trading_service),
+):
+    """Live US100 5m ORB performance stats & trades from ``paper_trades``."""
+    from zoneinfo import ZoneInfo
+    from app.services.market_data.freshness import ensure_utc_datetime
+
+    ny_tz = ZoneInfo("America/New_York")
+    acc = (
+        service.account_manager.get_or_create_default_account(db)
+        if not account_id
+        else db.get(VirtualAccount, account_id)
+    )
+    stmt = select(PaperTrade).where(PaperTrade.symbol == "US100")
+    if acc is not None:
+        stmt = stmt.where(PaperTrade.account_id == acc.id)
+    rows = list(db.scalars(stmt.order_by(desc(PaperTrade.opened_at)).limit(limit)).all())
+
+    closed_rows = [r for r in rows if r.status == "CLOSED"]
+    open_rows = [r for r in rows if r.status in _OPEN_TRADE_STATUSES]
+
+    total_closed = len(closed_rows)
+    wins = sum(1 for r in closed_rows if float(r.realized_pnl or 0.0) > 0.0001)
+    total_r = round(sum(float(r.return_r or 0.0) for r in closed_rows), 2)
+    total_realized = round(sum(float(r.realized_pnl or 0.0) for r in closed_rows), 2)
+    gross_win = sum(float(r.realized_pnl or 0.0) for r in closed_rows if float(r.realized_pnl or 0.0) > 0.0001)
+    gross_loss = abs(sum(float(r.realized_pnl or 0.0) for r in closed_rows if float(r.realized_pnl or 0.0) < -0.0001))
+    if gross_loss > 0:
+        pf = round(gross_win / gross_loss, 2)
+    elif gross_win > 0:
+        pf = 99.99
+    else:
+        pf = 0.0
+
+    trades_payload = []
+    for r in rows:
+        opened_utc = ensure_utc_datetime(r.opened_at)
+        closed_utc = ensure_utc_datetime(r.closed_at)
+        session_date_str = (
+            opened_utc.astimezone(ny_tz).date().isoformat()
+            if opened_utc is not None
+            else ""
+        )
+        trades_payload.append(
+            {
+                "id": str(r.id),
+                "symbol": r.symbol,
+                "strategy": "US100 5m ORB",
+                "mode": "PAPER",
+                "timeframe": "5m",
+                "date": session_date_str,
+                "side": str(getattr(r.direction, "value", r.direction) or "").upper(),
+                "status": r.status,
+                "size": float(r.remaining_position_size or r.initial_position_size or 0.0),
+                "entry": float(r.entry_price),
+                "exit": float(r.exit_price) if r.exit_price is not None else float(r.current_price),
+                "current_price": float(r.current_price),
+                "stop_loss": float(r.stop_loss),
+                "realized_pnl": float(r.realized_pnl or 0.0),
+                "unrealized_pnl": float(r.unrealized_pnl or 0.0),
+                "R": float(r.return_r or 0.0),
+                "exit_reason": r.exit_reason or ("OPEN" if r.status in _OPEN_TRADE_STATUSES else r.status),
+                "entry_time": opened_utc.strftime("%Y-%m-%dT%H:%M:%SZ") if opened_utc else None,
+                "exit_time": closed_utc.strftime("%Y-%m-%dT%H:%M:%SZ") if closed_utc else None,
+            }
+        )
+
+    return {
+        "symbol": "US100",
+        "strategy": "US100 5m ORB",
+        "mode": "PAPER",
+        "timeframe": "5m",
+        "stop_rule": "10% 14d Daily ATR",
+        "exit_rule": "EOD 15:55 ET",
+        "summary": {
+            "total_trades": total_closed,
+            "open_trades": len(open_rows),
+            "win_rate": round((wins / total_closed) * 100.0, 1) if total_closed > 0 else 0.0,
+            "total_R": total_r,
+            "profit_factor": pf,
+            "total_realized_pnl": total_realized,
+        },
+        "trades": trades_payload,
+    }
