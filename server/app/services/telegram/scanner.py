@@ -110,19 +110,27 @@ class AutomatedMarketScanner:
         return db.scalars(stmt).first() is not None
 
     def open_position_count(
-        self, db: Session, account_id: Optional[int] = None
+        self,
+        db: Session,
+        account_id: Optional[int] = None,
+        symbol: Optional[str] = None,
     ) -> int:
         """Count open/pending positions for one strategy account, or desk-wide.
 
-        The auto-execution gate passes the routed ``account_id`` so SMC and
-        SMC_PRO each get their own single-slot cap. Callers that omit it keep
-        the historical global count.
+        The auto-execution gate passes the routed ``account_id`` and ``symbol``
+        so US100 ORB and Gold SMC never block each other on the primary account,
+        and SMC / SMC_PRO each keep their own single-slot cap.
         """
         stmt = select(PaperTrade.id).where(
             PaperTrade.status.in_(["OPEN", "PARTIALLY_CLOSED", "PENDING"])
         )
         if account_id is not None:
             stmt = stmt.where(PaperTrade.account_id == account_id)
+        if symbol is not None:
+            if str(symbol).strip().upper() == "US100":
+                stmt = stmt.where(PaperTrade.symbol == "US100")
+            else:
+                stmt = stmt.where(PaperTrade.symbol != "US100")
         return len(db.scalars(stmt).all())
 
     def has_trade_for_signal(self, db: Session, signal_id: Optional[int]) -> bool:
@@ -299,23 +307,28 @@ class AutomatedMarketScanner:
         sig: SignalResponse,
         broadcast_to_telegram: bool,
     ) -> Optional[PaperTradeResponse]:
-        """Auto-create a paper trade for a qualified 15m signal.
+        """Auto-create a paper trade for a qualified signal.
 
         Safety gates (all applied before any DB write):
-          1. Strict 15m timeframe lock.
+          1. Supported scanner timeframe lock (15m, 30m, 1h, 4h); execution
+             still anchors SL/TP to 15m structural levels via OrderExecutor.
           2. One trade per signal (idempotency across repeated scan cycles).
-          3. Open-position cap on the strategy's routed account.
+          3. Open-position cap on the strategy's routed account (US100 isolated).
           4. Fixed 0.01 lot => SL distance never breaches a risk budget, so the
              buffered 15m structural stop is always eligible for execution.
         Execution reuses the same fixed-lot / structural-SL / 1:3 TP path as manual
         execution. Returns the created trade, or None when skipped/rejected.
         """
+        self._last_auto_execute_delivered = False
         timeframe = str(getattr(sig, "timeframe", "") or "").lower().strip()
-        if timeframe != "15m":
+        allowed_timeframes = {
+            tf.lower().strip() for tf in (settings.SUPPORTED_TIMEFRAMES or [])
+        } | {"15m", "30m", "1h", "4h"}
+        if timeframe not in allowed_timeframes:
             logger.info(
-                f"Auto-execution skipped: not a 15m signal ({sig.symbol} [{sig.timeframe}])."
+                f"Auto-execution skipped: unsupported timeframe ({sig.symbol} [{sig.timeframe}])."
             )
-            skip_signal_from_response(db, sig, "non-15m timeframe")
+            skip_signal_from_response(db, sig, f"unsupported timeframe ({sig.timeframe})")
             return None
 
         # Consumed setups never re-fire, even after a fast SL_HIT close.
@@ -340,7 +353,7 @@ class AutomatedMarketScanner:
             db, getattr(sig, "strategy_name", None)
         ).id
 
-        if self.open_position_count(db, account_id=account_id) >= settings.MAX_OPEN_POSITIONS:
+        if self.open_position_count(db, account_id=account_id, symbol=sig.symbol) >= settings.MAX_OPEN_POSITIONS:
             logger.warning("Auto-execution skipped: Position cap reached.")
             skip_signal_from_response(db, sig, "single-slot position cap")
             return None
@@ -391,7 +404,7 @@ class AutomatedMarketScanner:
                 request=AutoTradeSignalRequest(
                     signal_id=db_signal.id,
                     symbol=sig.symbol,
-                    timeframe="15m",
+                    timeframe=timeframe,
                     account_id=account_id,
                     risk_percent=settings.MAX_RISK_PERCENT,
                 ),
@@ -429,7 +442,7 @@ class AutomatedMarketScanner:
             return None
 
         logger.info(
-            f"AUTO-EXECUTED PAPER TRADE #{trade.id} on {trade.symbol} [15m]: "
+            f"AUTO-EXECUTED PAPER TRADE #{trade.id} on {trade.symbol} [{timeframe}]: "
             f"entry={trade.entry_price} SL={trade.stop_loss} TP={trade.take_profit_1} "
             f"lot={trade.initial_position_size}"
         )
@@ -444,6 +457,12 @@ class AutomatedMarketScanner:
                     signal_id=sig.id or sig.fingerprint,
                 )
                 delivered = any(r.success and not r.error for r in send_results)
+                self._last_auto_execute_delivered = delivered
+                if not delivered:
+                    logger.warning(
+                        f"Auto-execution alert for {sig.symbol} [{timeframe}] had 0 delivered "
+                        f"Telegram recipients (results={len(send_results)})."
+                    )
                 if delivered and db_signal is not None and not db_signal.is_broadcasted:
                     db_signal.is_broadcasted = True
                     db.commit()
@@ -807,7 +826,9 @@ class AutomatedMarketScanner:
                         )
                         if auto_trade is not None:
                             paper_trades_opened += 1
-                            if broadcast_to_telegram:
+                            if broadcast_to_telegram and getattr(
+                                self, "_last_auto_execute_delivered", False
+                            ):
                                 signals_broadcast += 1
                     else:
                         # Global kill switches suppress the whole dispatch, never

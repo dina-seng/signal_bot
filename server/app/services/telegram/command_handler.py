@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+import uuid
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
 
@@ -12,6 +13,7 @@ from app.models.candle import Candle
 from app.models.news import NewsEvent
 from app.models.paper import PaperTrade, VirtualAccount
 from app.models.signal import Signal
+from app.models.user import User
 from app.schemas.news import NewsEventResponse
 from app.schemas.signal import SignalDirection
 from app.schemas.telegram import TelegramCommandRequest, TelegramCommandResponse
@@ -168,6 +170,43 @@ class TelegramCommandHandler:
             return None
 
     @staticmethod
+    def _ensure_telegram_subscriber(db: Session, request: TelegramCommandRequest) -> None:
+        """Persist or refresh a subscriber in ``users`` when they /start the bot."""
+        telegram_id = request.user_id
+        if telegram_id is None and request.chat_id and str(request.chat_id).lstrip("-").isdigit():
+            telegram_id = int(request.chat_id)
+        if telegram_id is None:
+            return
+        try:
+            tid = int(telegram_id)
+            user = db.scalars(select(User).where(User.telegram_id == tid)).first()
+            if user is None:
+                db.add(
+                    User(
+                        id=uuid.uuid4(),
+                        telegram_id=tid,
+                        username=request.user_name,
+                        first_name=request.user_first_name,
+                        is_admin=(settings.ADMIN_TELEGRAM_ID == tid),
+                    )
+                )
+                db.commit()
+                logger.info("Registered Telegram subscriber id=%s via /start", tid)
+            else:
+                changed = False
+                if request.user_name and user.username != request.user_name:
+                    user.username = request.user_name
+                    changed = True
+                if request.user_first_name and user.first_name != request.user_first_name:
+                    user.first_name = request.user_first_name
+                    changed = True
+                if changed:
+                    db.commit()
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Could not register Telegram subscriber on /start: %s", exc)
+
+    @staticmethod
     def _build_login_reply(
         db: Session, request: TelegramCommandRequest
     ) -> Tuple[str, Optional[Dict[str, Any]]]:
@@ -217,6 +256,9 @@ class TelegramCommandHandler:
             (request.start_parameter or "").strip().lower() == "login"
             or any(part.strip().lower() == "login" for part in parts[1:])
         )
+        if cmd_name == "/start":
+            self._ensure_telegram_subscriber(db, request)
+
         if cmd_name == "/start" and login_payload:
             reply, reply_markup = self._build_login_reply(db, request)
         elif cmd_name in ("/start", "/help"):

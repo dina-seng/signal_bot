@@ -108,21 +108,31 @@ def test_auto_execution_creates_trade_and_notifies_telegram(test_db_session):
         sl_distance * 3, abs=1e-5
     )
     assert len(tg.sent_messages) >= 1
-    assert "AUTO-EXECUTED: SELL XAU/USD" in tg.sent_messages[-1]["text"]
-    assert "Lot: 0.01" in tg.sent_messages[-1]["text"]
-    assert "R:R 1:3" in tg.sent_messages[-1]["text"]
+    assert "<b>AUTO-EXECUTED:</b> SELL XAU/USD" in tg.sent_messages[-1]["text"]
+    assert "Lot: <code>0.01</code>" in tg.sent_messages[-1]["text"]
+    assert "R:R <code>1:3</code>" in tg.sent_messages[-1]["text"]
 
 
-def test_auto_execution_skips_non_15m_signal(test_db_session):
+def test_auto_execution_executes_1h_signal_and_skips_unsupported_tf(test_db_session):
     _seed_15m_sell_setup(test_db_session)
-    db_signal = _persist_signal(test_db_session, fp="auto_fp_non15", timeframe="1h")
-    scanner = _scanner(test_db_session)
+    db_signal_1h = _persist_signal(test_db_session, fp="auto_fp_1h", timeframe="1h")
+    tg = MockTelegramClient()
+    scanner = _scanner(test_db_session, tg)
 
-    trade = asyncio.run(scanner._auto_execute_signal(
-        test_db_session, _signal_response(db_signal, timeframe="1h"), False
+    trade_1h = asyncio.run(scanner._auto_execute_signal(
+        test_db_session, _signal_response(db_signal_1h, timeframe="1h"), True
     ))
-    assert trade is None
-    assert test_db_session.query(PaperTrade).count() == 0
+    assert trade_1h is not None
+    assert trade_1h.status == "OPEN"
+    assert test_db_session.query(PaperTrade).count() == 1
+    assert len(tg.sent_messages) == 1
+
+    db_signal_1w = _persist_signal(test_db_session, fp="auto_fp_1w", timeframe="1w")
+    trade_1w = asyncio.run(scanner._auto_execute_signal(
+        test_db_session, _signal_response(db_signal_1w, timeframe="1w"), False
+    ))
+    assert trade_1w is None
+    assert test_db_session.query(PaperTrade).count() == 1
 
 
 def test_auto_execution_respects_position_cap(test_db_session, monkeypatch, caplog):
@@ -198,6 +208,169 @@ def test_formatter_auto_execution_message():
         created_at=datetime.now(timezone.utc),
     )
     msg = TelegramMessageFormatter.format_auto_execution(trade)
-    assert msg.startswith("🤖 AUTO-EXECUTED: SELL XAU/USD @")
+    assert msg.startswith("🤖 <b>AUTO-EXECUTED:</b> SELL XAU/USD @")
     assert "SL:" in msg and "TP:" in msg
-    assert "Lot: 0.01" in msg and "R:R 1:3" in msg
+    assert "Lot: <code>0.01</code>" in msg and "R:R <code>1:3</code>" in msg
+
+
+@pytest.mark.asyncio
+async def test_run_scan_cycle_executes_63_score_1h_xau_signal_and_broadcasts(test_db_session):
+    """Valid 63/100 1h XAU/USD BUY signal creates a paper_trades row and broadcasts."""
+    from unittest.mock import MagicMock
+    from app.models.user import User
+    from app.schemas.signal import MarketScanResponse, MarketScanSymbolResult, ScoreBreakdown
+    from app.schemas.telegram import TelegramCommandRequest
+    from app.services.telegram.command_handler import TelegramCommandHandler
+
+    settings.PAPER_TRADING = True
+    settings.SCANNER_AUTO_TRADE_PAPER = True
+    settings.MIN_SETUP_SCORE = 60.0
+
+    PaperTradingService().account_manager.get_or_create_default_account(test_db_session)
+    _seed_15m_sell_setup(test_db_session)
+
+    # User sends /start -> must be registered as a subscriber in users table
+    tg = MockTelegramClient()
+    cmd_handler = TelegramCommandHandler(telegram_client=tg)
+    await cmd_handler.handle_command(
+        db=test_db_session,
+        request=TelegramCommandRequest(
+            command="/start", chat_id="555001", user_id=555001, user_name="trader1"
+        ),
+    )
+    assert test_db_session.query(User).filter(User.telegram_id == 555001).count() == 1
+    tg.sent_messages.clear()
+
+    now = datetime.now(timezone.utc)
+    db_sig = Signal(
+        symbol="XAU/USD",
+        timeframe="1h",
+        direction="BUY",
+        setup_score=63.0,
+        entry_price=2500.0,
+        stop_loss=2480.0,
+        take_profit_1=2560.0,
+        risk_reward=3.0,
+        fingerprint="xau_buy_63_1h_fp",
+        reasons=["63/100 confluence"],
+        status="ACTIVE",
+        timestamp=now,
+    )
+    test_db_session.add(db_sig)
+    test_db_session.commit()
+    test_db_session.refresh(db_sig)
+
+    sig_resp = SignalResponse.model_validate(db_sig)
+    sig_resp.score_breakdown = ScoreBreakdown(
+        structure_score=28.0,
+        liquidity_score=20.0,
+        indicators_score=0.0,
+        price_action_score=15.0,
+        total_score=63.0,
+        is_qualified=True,
+    )
+    mock_scan = MarketScanResponse(
+        timestamp=now,
+        scanned_count=1,
+        actionable_count=1,
+        results=[
+            MarketScanSymbolResult(
+                symbol="XAU/USD",
+                timeframe="1h",
+                direction=SignalDirection.BUY,
+                setup_score=63.0,
+                is_actionable=True,
+                signal=sig_resp,
+                blackout_blocked=False,
+                reasons=["63/100 confluence"],
+            )
+        ],
+    )
+
+    scanner = AutomatedMarketScanner(
+        paper_service=PaperTradingService(),
+        telegram_client=tg,
+        market_provider=MockMarketDataProvider(base_price=3590.0, volatility=1.0),
+        news_provider=MockNewsProvider(),
+    )
+    scanner.signal_generator.scan_all_symbols = MagicMock(return_value=mock_scan)
+
+    res = await scanner.run_scan_cycle(
+        db=test_db_session,
+        symbols=["XAU/USD"],
+        timeframes=["1h"],
+        broadcast_to_telegram=True,
+        auto_paper_trade=True,
+    )
+
+    assert res.signals_found_count == 1
+    assert res.paper_trades_opened_count == 1
+    assert res.signals_broadcast_count == 1
+    assert test_db_session.query(PaperTrade).count() == 1
+    assert len(tg.sent_messages) == 1
+    assert tg.sent_messages[0]["chat_id"] == "555001"
+    assert "BUY XAU/USD" in tg.sent_messages[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_broadcast_falls_back_to_telegram_chat_id_when_no_users(test_db_session, monkeypatch):
+    """When User table has no subscribers, broadcast_to_subscribers uses TELEGRAM_CHAT_ID."""
+    from app.services.telegram.broadcast import broadcast_to_subscribers
+
+    monkeypatch.setattr(settings, "TELEGRAM_CHAT_ID", "-100999888777")
+    tg = MockTelegramClient()
+    results = await broadcast_to_subscribers(test_db_session, tg, text="fallback alert")
+    assert len(results) == 1
+    assert results[0].success is True
+    assert tg.sent_messages[0]["chat_id"] == "-100999888777"
+
+
+def test_persist_signal_does_not_supersede_other_timeframe(test_db_session):
+    """Scanning 15m after 1h in the same cycle must not mark the 1h signal SUPERSEDED."""
+    from app.services.signals import SignalGenerator
+
+    gen = SignalGenerator()
+    now = datetime.now(timezone.utc)
+    sig_1h = SignalResponse(
+        symbol="XAU/USD",
+        timeframe="1h",
+        direction=SignalDirection.BUY,
+        setup_score=63.0,
+        entry_price=3590.0,
+        stop_loss=3570.0,
+        take_profit_1=3650.0,
+        risk_reward=3.0,
+        fingerprint="fp_1h_keep_active",
+        reasons=[],
+        status=SignalStatus.ACTIVE,
+        timestamp=now,
+    )
+    sig_15m = SignalResponse(
+        symbol="XAU/USD",
+        timeframe="15m",
+        direction=SignalDirection.BUY,
+        setup_score=65.0,
+        entry_price=3591.0,
+        stop_loss=3571.0,
+        take_profit_1=3651.0,
+        risk_reward=3.0,
+        fingerprint="fp_15m_keep_active",
+        reasons=[],
+        status=SignalStatus.ACTIVE,
+        timestamp=now,
+    )
+    row_1h = gen.persist_signal_if_qualified(test_db_session, sig_1h)
+    row_15m = gen.persist_signal_if_qualified(test_db_session, sig_15m)
+    test_db_session.refresh(row_1h)
+    test_db_session.refresh(row_15m)
+    assert row_1h.status == "ACTIVE"
+    assert row_15m.status == "ACTIVE"
+
+
+def test_get_telegram_client_uses_live_client_with_bot_token_only(monkeypatch):
+    from app.services.telegram.client import TelegramClient, get_telegram_client
+
+    monkeypatch.setattr(settings, "TELEGRAM_BOT_TOKEN", "123:test-token")
+    monkeypatch.setattr(settings, "TELEGRAM_CHAT_ID", None)
+    client = get_telegram_client()
+    assert isinstance(client, TelegramClient)

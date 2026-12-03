@@ -212,7 +212,7 @@ class TelegramClient(BaseTelegramClient):
         )
 
     def get_status(self) -> TelegramBotStatusResponse:
-        is_conf = bool(self.bot_token and self.default_chat_id)
+        is_conf = bool(self.bot_token)
         return TelegramBotStatusResponse(
             is_configured=is_conf,
             bot_token_present=bool(self.bot_token),
@@ -224,7 +224,7 @@ class TelegramClient(BaseTelegramClient):
 
 
 def get_telegram_client() -> BaseTelegramClient:
-    """Factory helper returning TelegramClient if configured, else MockTelegramClient."""
-    if settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_CHAT_ID:
+    """Factory helper returning TelegramClient if bot token is configured, else MockTelegramClient."""
+    if (settings.TELEGRAM_BOT_TOKEN or "").strip():
         return TelegramClient()
     return MockTelegramClient()
