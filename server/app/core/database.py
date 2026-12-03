@@ -60,6 +60,7 @@ def init_db():
     import app.models.backtest
     import app.models.api_usage
     import app.models.user
+    import app.models.orb_shadow
 
     logger.info("Initializing database tables...")
     try:

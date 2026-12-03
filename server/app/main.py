@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+from app.core.capital_config import validate_capital_startup_config
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.metrics import metrics
@@ -134,6 +135,22 @@ async def lifespan(app: FastAPI):
     # Fail fast if MOCK provider is configured for LIVE mode
     if settings.MODE.lower() == "live" and settings.MARKET_DATA_PROVIDER.lower() == "mock":
         raise RuntimeError("FATAL: Cannot run in LIVE mode with MOCK market data provider.")
+
+    cap_env, cap_warning = validate_capital_startup_config(
+        capital_com_env=settings.CAPITAL_COM_ENV,
+        cap_env=settings.CAP_ENV,
+        base_url=settings.CAPITAL_COM_BASE_URL,
+        capital_api_key=settings.CAPITAL_COM_API_KEY,
+        cap_api_key=settings.CAP_API_KEY,
+        capital_email=settings.CAPITAL_COM_EMAIL,
+        cap_identifier=settings.CAP_IDENTIFIER,
+        capital_password=settings.CAPITAL_COM_PASSWORD,
+        cap_password=settings.CAP_API_PASSWORD,
+    )
+    if cap_env:
+        logger.info(f"Capital.com environment validated: env={cap_env}")
+    elif cap_warning:
+        logger.warning(cap_warning)
         
     init_db()
     _ensure_required_columns()

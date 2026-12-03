@@ -21,6 +21,7 @@ import app.models.liquidity
 import app.models.backtest
 import app.models.api_usage
 import app.models.user
+import app.models.orb_shadow
 
 config = context.config
 

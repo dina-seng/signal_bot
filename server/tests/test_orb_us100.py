@@ -492,7 +492,7 @@ def test_preregistered_config_loads_exact_locked_parameters():
     assert params.delta == pytest.approx(0.0)
 
 
-def test_shadow_runner_appends_only_after_preregistered_date_idempotently(tmp_path):
+def test_shadow_runner_appends_only_after_preregistered_date_idempotently(tmp_path, test_db_session):
     from research.run_orb_us100_shadow import SHADOW_LOG_COLUMNS, run_shadow_once
 
     # Build 15 prior warmup days (before 2026-12-03) + 1 day ON 2026-12-03 (must be excluded)
@@ -535,6 +535,7 @@ def test_shadow_runner_appends_only_after_preregistered_date_idempotently(tmp_pa
             since_date=date(2026, 12, 1),
             skip_download=True,
             now_utc=now_after_dec4,
+            db=test_db_session,
         )
 
     res1 = run_shadow_once(
@@ -543,6 +544,7 @@ def test_shadow_runner_appends_only_after_preregistered_date_idempotently(tmp_pa
         skip_download=True,
         now_utc=now_after_dec4,
         send_telegram=False,
+        db=test_db_session,
     )
     assert res1["evaluated_sessions_after_since"] == 1
     assert res1["appended_trades"] == 1
@@ -563,12 +565,13 @@ def test_shadow_runner_appends_only_after_preregistered_date_idempotently(tmp_pa
         skip_download=True,
         now_utc=now_after_dec4,
         send_telegram=False,
+        db=test_db_session,
     )
     assert res2["appended_trades"] == 0
     assert res2["total_logged_trades"] == 1
 
 
-def test_shadow_runner_dispatches_telegram_alert_via_existing_client(tmp_path):
+def test_shadow_runner_dispatches_telegram_alert_via_existing_client(tmp_path, test_db_session):
     from app.services.telegram.client import MockTelegramClient
     from orb_us100.telegram_alert import SHADOW_FOOTER
     from research.run_orb_us100_shadow import run_shadow_once
@@ -611,6 +614,7 @@ def test_shadow_runner_dispatches_telegram_alert_via_existing_client(tmp_path):
         now_utc=now_after_dec4,
         send_telegram=True,
         telegram_client=mock_tg,
+        db=test_db_session,
     )
     assert res1["appended_trades"] == 1
     assert res1["telegram_alerts_sent"] == 1
@@ -635,6 +639,7 @@ def test_shadow_runner_dispatches_telegram_alert_via_existing_client(tmp_path):
         now_utc=now_after_dec4,
         send_telegram=True,
         telegram_client=mock_tg,
+        db=test_db_session,
     )
     assert res2["telegram_alerts_sent"] == 0
     assert len(mock_tg.sent_messages) == 1

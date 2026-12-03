@@ -33,6 +33,12 @@ import {
   BackendQuote,
 } from '../services/api';
 import { formatPrice } from '../utils/formatters';
+import {
+  isQuoteApplicable,
+  normalizeChartSymbol,
+  projectFormingQuoteForSymbol,
+  resolveActiveChartQuote,
+} from '../utils/chartQuoteIsolation';
 
 export interface FormedCandle {
   time: UTCTimestamp;
@@ -116,17 +122,13 @@ function deduplicateAndSortCandles(candles: FormedCandle[]): FormedCandle[] {
   return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
-// Project the fast quote onto the newest bar. History is cached at 30s; only
-// this forming close/high/low comes from the 5s quote tick the left panel uses.
-function projectFormingQuote(bar: FormedCandle, quote: BackendQuote | null): FormedCandle {
-  if (!quote || typeof quote.price !== 'number' || quote.price <= 0) return bar;
-  const price = quote.price;
-  return {
-    ...bar,
-    high: Math.max(bar.high, price),
-    low: Math.min(bar.low, price),
-    close: price,
-  };
+// Project the fast quote onto the newest bar only when it strictly matches selectedSymbol.
+function projectFormingQuote(
+  bar: FormedCandle,
+  quote: BackendQuote | null,
+  selectedSymbol: PairSymbol
+): FormedCandle {
+  return projectFormingQuoteForSymbol(bar, quote, selectedSymbol);
 }
 
 export const TradingChart: React.FC<TradingChartProps> = ({
@@ -147,6 +149,8 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   // the forming bar; snapshot candles are used only for CLOSED history.
   const [fastQuote, setFastQuote] = useState<BackendQuote | null>(null);
   const liveQuoteRef = useRef<BackendQuote | null>(null);
+  const selectedSymbolRef = useRef<PairSymbol>(selectedSymbol);
+  selectedSymbolRef.current = selectedSymbol;
   const isFetchingQuoteRef = useRef(false);
   const isFetchingPositionsRef = useRef(false);
   const isLoadingHistoryRef = useRef(false);
@@ -366,13 +370,16 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   const loadChartData = useCallback(async () => {
     if (isLoadingHistoryRef.current) return;
     isLoadingHistoryRef.current = true;
+    const requestSymbol = selectedSymbol;
     try {
       let rawCandles: any[] = [];
       let indData: any = null;
       let liqData: any = null;
       let structData: any = null;
 
-      if (selectedSymbol === 'US100') {
+      if (requestSymbol === 'US100') {
+        liveQuoteRef.current = null;
+        setFastQuote(null);
         const orbRes = await quantViewApi.getOrbShadowCandles(120);
         rawCandles = orbRes.data || [];
         setIndicatorData(null);
@@ -381,10 +388,13 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       } else {
         try {
           // One cached round-trip instead of four parallel GETs.
-          const snapRes = await quantViewApi.getDashboardSnapshot(selectedSymbol, selectedTimeframe);
+          const snapRes = await quantViewApi.getDashboardSnapshot(requestSymbol, selectedTimeframe);
           rawCandles = snapRes.data.candles || [];
           const snapLiveQuote = snapRes.data.live_quote;
-          if (snapLiveQuote && typeof snapLiveQuote.price === 'number' && snapLiveQuote.price > 0) {
+          if (
+            selectedSymbolRef.current === requestSymbol &&
+            isQuoteApplicable(snapLiveQuote, requestSymbol)
+          ) {
             liveQuoteRef.current = snapLiveQuote;
           }
           indData = snapRes.data.indicators;
@@ -392,16 +402,20 @@ export const TradingChart: React.FC<TradingChartProps> = ({
           structData = snapRes.data.structure;
         } catch {
           const [candlesRes, indRes, liqRes, structRes] = await Promise.allSettled([
-            quantViewApi.getCandles(selectedSymbol, selectedTimeframe, 60),
-            quantViewApi.getIndicators(selectedSymbol, selectedTimeframe),
-            quantViewApi.getLiquidityZones(selectedSymbol, selectedTimeframe),
-            quantViewApi.getStructure(selectedSymbol, selectedTimeframe),
+            quantViewApi.getCandles(requestSymbol, selectedTimeframe, 60),
+            quantViewApi.getIndicators(requestSymbol, selectedTimeframe),
+            quantViewApi.getLiquidityZones(requestSymbol, selectedTimeframe),
+            quantViewApi.getStructure(requestSymbol, selectedTimeframe),
           ]);
           if (candlesRes.status === 'fulfilled') rawCandles = candlesRes.value.data || [];
           if (indRes.status === 'fulfilled') indData = indRes.value.data;
           if (liqRes.status === 'fulfilled') liqData = liqRes.value.data;
           if (structRes.status === 'fulfilled') structData = structRes.value.data;
         }
+      }
+
+      if (selectedSymbolRef.current !== requestSymbol) {
+        return;
       }
 
       if (rawCandles.length > 0) {
@@ -417,13 +431,14 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
         const cleanCandles = deduplicateAndSortCandles(mapped);
 
-        // Re-base only the newest bar onto the live quote so a history reload
-        // cannot flash the stale cached close back into the chart/panel gap.
-        if (cleanCandles.length > 0) {
+        // Re-base only the newest bar onto the live quote when it strictly matches
+        // requestSymbol and is non-stale.
+        if (cleanCandles.length > 0 && isQuoteApplicable(liveQuoteRef.current, requestSymbol)) {
           const lastIndex = cleanCandles.length - 1;
           cleanCandles[lastIndex] = projectFormingQuote(
             cleanCandles[lastIndex],
-            liveQuoteRef.current
+            liveQuoteRef.current,
+            requestSymbol
           );
         }
 
@@ -487,8 +502,18 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   }, [selectedSymbol, selectedTimeframe, priceDecimals]);
 
   // Preferred forming source: this chart's 5s fast-quote tick, with the
-  // dashboard's panel quote as a bootstrap fallback. NEVER snapshot candles.
-  const activeQuote: BackendQuote | null = fastQuote ?? latestQuote ?? null;
+  // dashboard's panel quote as a bootstrap fallback. Strictly symbol- and staleness-isolated.
+  const activeQuote: BackendQuote | null = resolveActiveChartQuote(
+    selectedSymbol,
+    fastQuote,
+    latestQuote
+  );
+
+  useEffect(() => {
+    // Clear any previous instrument's quote immediately on symbol change.
+    setFastQuote(null);
+    liveQuoteRef.current = isQuoteApplicable(latestQuote, selectedSymbol) ? latestQuote : null;
+  }, [selectedSymbol]);
 
   useEffect(() => {
     liveQuoteRef.current = activeQuote;
@@ -496,14 +521,18 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
   // Fast quote tick from the SAME endpoint/cache the left panel reads.
   const fetchFastQuote = useCallback(async () => {
-    if (selectedSymbol === 'US100') return;
+    const requestSymbol = selectedSymbol;
+    if (requestSymbol === 'US100') return;
     if (isFetchingQuoteRef.current) return;
     isFetchingQuoteRef.current = true;
     try {
-      const res = await quantViewApi.getQuote(selectedSymbol);
+      const res = await quantViewApi.getQuote(requestSymbol);
       const quote = res.data;
-      if (quote && typeof quote.price === 'number' && quote.price > 0) {
-        if (!quote.symbol || quote.symbol === selectedSymbol) setFastQuote(quote);
+      if (
+        selectedSymbolRef.current === requestSymbol &&
+        isQuoteApplicable(quote, requestSymbol)
+      ) {
+        setFastQuote(quote);
       }
     } catch {
       // Keep the last good fast quote; the forming bar must never fall back to
@@ -564,8 +593,8 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   //   the `close`, `high`, and `low` of the last bar to the live quote.
   // - Do not push a new candle until the window actually rolls over.
   useEffect(() => {
-    if (!activeQuote || typeof activeQuote.price !== 'number' || activeQuote.price <= 0) return;
-    if (activeQuote.symbol && activeQuote.symbol !== selectedSymbol) return;
+    if (!isQuoteApplicable(activeQuote, selectedSymbol)) return;
+    if (normalizeChartSymbol(activeQuote.symbol) !== normalizeChartSymbol(selectedSymbol)) return;
 
     setCandles((prevCandles) => {
       if (prevCandles.length === 0) return prevCandles;

@@ -14,6 +14,7 @@ Verified against Capital.com Open API (https://open-api.capital.com/):
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -24,10 +25,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 import pandas as pd
-from dotenv import load_dotenv
 
-DEMO_BASE_URL = "https://demo-api-capital.backend-capital.com"
-LIVE_BASE_URL = "https://api-capital.backend-capital.com"
+from app.core.capital_config import (
+    DEMO_BASE_URL,
+    LIVE_BASE_URL,
+    CapitalConfigError,
+    resolve_capital_settings_from_env,
+)
+
+logger = logging.getLogger("orb_us100.data")
 
 RAW_CACHE_COLUMNS: List[str] = [
     "timestamp",
@@ -72,47 +78,56 @@ def default_cache_dir() -> Path:
     return resolve_repo_root() / "data" / "cache"
 
 
+RESOLUTION_DELTAS: Dict[str, timedelta] = {
+    "MINUTE": timedelta(minutes=1),
+    "MINUTE_5": timedelta(minutes=5),
+    "MINUTE_15": timedelta(minutes=15),
+    "MINUTE_30": timedelta(minutes=30),
+    "HOUR": timedelta(hours=1),
+    "HOUR_4": timedelta(hours=4),
+    "DAY": timedelta(days=1),
+    "WEEK": timedelta(weeks=1),
+}
+
+
+def ensure_utc_datetime(dt: datetime) -> datetime:
+    """Normalize a datetime to UTC; naive datetimes are treated explicitly as UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def resolution_timedelta(resolution: str) -> timedelta:
+    key = (resolution or "").strip().upper()
+    if key not in RESOLUTION_DELTAS:
+        raise CapitalDataError(f"Unsupported Capital.com resolution '{resolution}'.")
+    return RESOLUTION_DELTAS[key]
+
+
 def load_capital_config(
     env: Optional[str] = None,
     env_file: Optional[Path] = None,
 ) -> CapitalConfig:
-    """Load Capital.com credentials from env vars without exposing secrets.
+    """Load Capital.com credentials via the single authoritative config resolver.
 
-    Priority:
-      1. CAP_ENV (default 'demo'), CAP_API_KEY, CAP_IDENTIFIER, CAP_API_PASSWORD
-      2. Existing repo env vars: CAPITAL_COM_API_KEY, CAPITAL_COM_EMAIL, CAPITAL_COM_PASSWORD
+    Fails safely on missing credentials, ambiguous environments, or conflicts
+    between canonical ``CAPITAL_COM_*`` and legacy ``CAP_*`` variables.
+    Never prints or exposes secrets.
     """
-    if env_file is not None and env_file.exists():
-        load_dotenv(env_file, override=False)
-    else:
-        server_env = resolve_repo_root() / "server" / ".env"
-        root_env = resolve_repo_root() / ".env"
-        if server_env.exists():
-            load_dotenv(server_env, override=False)
-        if root_env.exists():
-            load_dotenv(root_env, override=False)
-
-    resolved_env = (env or os.getenv("CAP_ENV") or "demo").strip().lower()
-    if resolved_env not in ("demo", "live"):
-        raise CapitalDataError(f"Unsupported CAP_ENV='{resolved_env}'. Expected 'demo' or 'live'.")
-
-    base_url = DEMO_BASE_URL if resolved_env == "demo" else LIVE_BASE_URL
-    api_key = os.getenv("CAP_API_KEY") or os.getenv("CAPITAL_COM_API_KEY") or ""
-    identifier = os.getenv("CAP_IDENTIFIER") or os.getenv("CAPITAL_COM_EMAIL") or ""
-    password = os.getenv("CAP_API_PASSWORD") or os.getenv("CAPITAL_COM_PASSWORD") or ""
-
-    if not api_key or not identifier or not password:
-        raise CapitalDataError(
-            "Missing Capital.com credentials. Set CAP_API_KEY/CAP_IDENTIFIER/CAP_API_PASSWORD "
-            "(or CAPITAL_COM_API_KEY/CAPITAL_COM_EMAIL/CAPITAL_COM_PASSWORD)."
+    try:
+        resolved = resolve_capital_settings_from_env(
+            requested_env=env,
+            env_file=env_file,
         )
+    except CapitalConfigError as exc:
+        raise CapitalDataError(str(exc)) from exc
 
     return CapitalConfig(
-        env=resolved_env,
-        base_url=base_url,
-        api_key=api_key,
-        identifier=identifier,
-        password=password,
+        env=resolved.env,
+        base_url=resolved.base_url,
+        api_key=resolved.api_key,
+        identifier=resolved.identifier,
+        password=resolved.password,
     )
 
 
@@ -216,6 +231,11 @@ class CapitalComClient:
         self.cst = cst
         self.security_token = sec
         self._last_activity_mono = time.monotonic()
+        logger.info(
+            "Capital.com REST session authenticated (env=%s, base_url=%s).",
+            self.config.env,
+            self.config.base_url,
+        )
 
     def _request_json(self, path: str, params: Optional[Dict[str, Any]] = None) -> Tuple[int, Dict[str, Any]]:
         url = f"{self.config.base_url}{path}"
@@ -282,10 +302,12 @@ class CapitalComClient:
         to_utc: datetime,
         max_candles: int = MAX_CANDLES_PER_REQUEST,
     ) -> List[Dict[str, Any]]:
+        from_norm = ensure_utc_datetime(from_utc)
+        to_norm = ensure_utc_datetime(to_utc)
         params = {
             "resolution": resolution,
-            "from": from_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
-            "to": to_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
+            "from": from_norm.strftime("%Y-%m-%dT%H:%M:%S"),
+            "to": to_norm.strftime("%Y-%m-%dT%H:%M:%S"),
             "max": min(max(1, int(max_candles)), MAX_CANDLES_PER_REQUEST),
         }
         status, data = self._request_json(f"/api/v1/prices/{epic}", params=params)
@@ -299,8 +321,36 @@ class CapitalComClient:
         return list(data.get("prices") or [])
 
 
-def prices_to_dataframe(raw_prices: List[Dict[str, Any]]) -> pd.DataFrame:
-    """Convert Capital.com prices JSON list into bid/ask OHLC DataFrame."""
+def filter_completed_candles(
+    df: pd.DataFrame,
+    resolution: str = "MINUTE_5",
+    now_utc: Optional[datetime] = None,
+) -> Tuple[pd.DataFrame, int]:
+    """Exclude incomplete/forming candles where ``timestamp + candle_duration > now_utc``."""
+    if df is None or df.empty:
+        return pd.DataFrame(columns=RAW_CACHE_COLUMNS), 0
+
+    work = df.copy()
+    work["timestamp"] = pd.to_datetime(work["timestamp"], utc=True, errors="coerce")
+    work = work.dropna(subset=["timestamp"])
+    if work.empty:
+        return pd.DataFrame(columns=RAW_CACHE_COLUMNS), 0
+
+    ref_now = ensure_utc_datetime(now_utc) if now_utc is not None else datetime.now(timezone.utc)
+    candle_delta = pd.Timedelta(resolution_timedelta(resolution))
+    completed_mask = (work["timestamp"] + candle_delta) <= pd.Timestamp(ref_now)
+    excluded_count = int((~completed_mask).sum())
+    filtered = work[completed_mask].reset_index(drop=True)
+    return filtered, excluded_count
+
+
+def prices_to_dataframe(
+    raw_prices: List[Dict[str, Any]],
+    *,
+    resolution: str = "MINUTE_5",
+    now_utc: Optional[datetime] = None,
+) -> pd.DataFrame:
+    """Convert Capital.com prices JSON list into a sorted UTC bid/ask OHLC DataFrame."""
     if not raw_prices:
         return pd.DataFrame(columns=RAW_CACHE_COLUMNS)
 
@@ -332,6 +382,8 @@ def prices_to_dataframe(raw_prices: List[Dict[str, Any]]) -> pd.DataFrame:
         df[col] = pd.to_numeric(df[col], errors="coerce").astype("float64")
     df = df.dropna(subset=["timestamp"]).drop_duplicates(subset=["timestamp"], keep="last")
     df = df.sort_values("timestamp", ascending=True).reset_index(drop=True)
+    if now_utc is not None:
+        df, _ = filter_completed_candles(df, resolution=resolution, now_utc=now_utc)
     return df
 
 
@@ -391,6 +443,113 @@ def _save_state(state_path: Path, state: Dict[str, Any]) -> None:
     tmp.replace(state_path)
 
 
+def inspect_cache_provenance(
+    cache_path: Path,
+    expected_env: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Inspect a cache CSV and its state JSON for Capital.com environment provenance."""
+    state_path = cache_path.with_name(cache_path.stem + "_state.json")
+    existing_df = load_cached_csv(cache_path)
+    state = _load_state(state_path)
+    recorded_env = str(state.get("capital_env") or "").strip().lower() or None
+
+    if existing_df.empty:
+        return {
+            "status": "EMPTY",
+            "verified": True,
+            "capital_env": recorded_env,
+            "rows": 0,
+            "cache_path": str(cache_path),
+            "state_path": str(state_path),
+        }
+
+    if not recorded_env:
+        return {
+            "status": "UNVERIFIED_PROVENANCE",
+            "verified": False,
+            "capital_env": None,
+            "rows": int(len(existing_df)),
+            "cache_path": str(cache_path),
+            "state_path": str(state_path),
+        }
+
+    if expected_env and recorded_env != expected_env.strip().lower():
+        return {
+            "status": "ENV_MISMATCH",
+            "verified": False,
+            "capital_env": recorded_env,
+            "expected_env": expected_env.strip().lower(),
+            "rows": int(len(existing_df)),
+            "cache_path": str(cache_path),
+            "state_path": str(state_path),
+        }
+
+    return {
+        "status": "VERIFIED",
+        "verified": True,
+        "capital_env": recorded_env,
+        "rows": int(len(existing_df)),
+        "cache_path": str(cache_path),
+        "state_path": str(state_path),
+    }
+
+
+def tag_legacy_cache_provenance(
+    cache_path: Path,
+    capital_env: str,
+    *,
+    epic: str = "US100",
+    resolution: str = "MINUTE_5",
+) -> Dict[str, Any]:
+    """Explicitly tag an unverified legacy cache state file with its Capital.com environment.
+
+    Idempotent when already tagged with ``capital_env``. Refuses to overwrite a
+    conflicting environment tag or tag a non-existent/empty cache.
+    """
+    normalized_env = (capital_env or "").strip().lower()
+    if normalized_env not in ("demo", "live"):
+        raise CapitalDataError(f"Unsupported capital_env='{capital_env}'. Expected 'demo' or 'live'.")
+
+    prov = inspect_cache_provenance(cache_path, expected_env=normalized_env)
+    if prov["status"] == "EMPTY":
+        raise CapitalDataError(f"Cannot tag empty or missing cache at '{cache_path}'.")
+    if prov["status"] == "ENV_MISMATCH":
+        raise CapitalDataError(
+            f"Refusing to re-tag cache '{cache_path}': already tagged as "
+            f"capital_env='{prov['capital_env']}', cannot overwrite with '{normalized_env}'."
+        )
+
+    state_path = Path(prov["state_path"])
+    state = _load_state(state_path)
+    if prov["status"] == "VERIFIED":
+        return {
+            "action": "already_verified",
+            "capital_env": normalized_env,
+            "rows": prov["rows"],
+            "state_path": str(state_path),
+        }
+
+    base_url = DEMO_BASE_URL if normalized_env == "demo" else LIVE_BASE_URL
+    state.update(
+        {
+            "epic": state.get("epic") or epic,
+            "resolution": state.get("resolution") or resolution,
+            "capital_env": normalized_env,
+            "base_url": base_url,
+            "provenance_verified_at_utc": datetime.now(timezone.utc).isoformat(),
+            "provenance_note": "Explicit one-time legacy cache provenance verification",
+        }
+    )
+    _save_state(state_path, state)
+    return {
+        "action": "tagged",
+        "capital_env": normalized_env,
+        "base_url": base_url,
+        "rows": prov["rows"],
+        "state_path": str(state_path),
+    }
+
+
 def download_history_resumable(
     client: CapitalComClient,
     epic: str = "US100",
@@ -401,13 +560,15 @@ def download_history_resumable(
     chunk_days: Optional[int] = None,
     save_every_chunks: int = 15,
     max_consecutive_empty_chunks: int = 6,
+    allow_unverified_legacy_cache: bool = False,
 ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
-    """Resumably download historical candles into a local CSV cache under data/cache/.
+    """Resumably download completed historical candles into a local CSV cache.
 
     Walks backwards from ``end_utc`` in ``chunk_days`` windows until either
     ``earliest_probe_utc`` is reached or ``max_consecutive_empty_chunks``
     consecutive windows return no data (provider history floor). Also tops up
-    any newer bars between the cached maximum timestamp and ``end_utc``.
+    newer completed bars between the cached maximum timestamp and ``end_utc``.
+    Refuses to mix ``demo`` and ``live`` data or append to unverified caches.
     """
     cache_dir = default_cache_dir()
     if cache_path is None:
@@ -418,86 +579,152 @@ def download_history_resumable(
     if chunk_days is None:
         chunk_days = CHUNK_DAYS_M5 if resolution == "MINUTE_5" else CHUNK_DAYS_DAILY
 
-    now_utc = (end_utc or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(second=0, microsecond=0)
+    candle_delta = resolution_timedelta(resolution)
+    ref_now_utc = ensure_utc_datetime(end_utc) if end_utc is not None else datetime.now(timezone.utc)
     floor_utc = (
-        earliest_probe_utc.astimezone(timezone.utc)
+        ensure_utc_datetime(earliest_probe_utc)
         if earliest_probe_utc is not None
         else datetime(2020, 1, 1, tzinfo=timezone.utc)
     )
 
+    provenance = inspect_cache_provenance(cache_path, expected_env=client.config.env)
+    if provenance["status"] == "ENV_MISMATCH":
+        raise CapitalDataError(
+            f"Refusing to mix Capital.com '{client.config.env}' candles into cache '{cache_path}' "
+            f"which has provenance capital_env='{provenance['capital_env']}'."
+        )
+    if provenance["status"] == "UNVERIFIED_PROVENANCE":
+        if not allow_unverified_legacy_cache:
+            raise CapitalDataError(
+                f"Existing cache '{cache_path}' ({provenance['rows']} rows) lacks environment "
+                f"provenance (demo vs live). Verify its source before mixing with "
+                f"'{client.config.env}' data."
+            )
+        logger.warning(
+            "Cache '%s' lacks environment provenance; proceeding only because "
+            "allow_unverified_legacy_cache=True (env=%s).",
+            cache_path,
+            client.config.env,
+        )
+
     existing_df = load_cached_csv(cache_path)
     state = _load_state(state_path)
+    state["capital_env"] = client.config.env
+    state["base_url"] = client.config.base_url
+    state["epic"] = epic
+    state["resolution"] = resolution
 
     pending_frames: List[pd.DataFrame] = [existing_df] if not existing_df.empty else []
+    has_unflushed_data = False
     requests_made = 0
+    excluded_incomplete = 0
 
     def _flush(cur_state: Dict[str, Any]) -> pd.DataFrame:
-        nonlocal pending_frames
+        nonlocal pending_frames, has_unflushed_data
+        cur_state["updated_at_utc"] = datetime.now(timezone.utc).isoformat()
         merged_df = _merge_and_save_csv(cache_path, pending_frames)
         pending_frames = [merged_df] if not merged_df.empty else []
         _save_state(state_path, cur_state)
+        has_unflushed_data = False
         return merged_df
 
-    # 1. Top up forward from cached latest timestamp -> now_utc
+    # 1. Top up forward from cached latest timestamp -> ref_now_utc (completed bars only)
     if not existing_df.empty:
-        cached_max = existing_df["timestamp"].max().to_pydatetime()
-        fwd_cursor = cached_max - timedelta(minutes=5)
-        while fwd_cursor < now_utc:
-            fwd_end = min(fwd_cursor + timedelta(days=chunk_days), now_utc)
-            prices = client.fetch_prices(epic, resolution, fwd_cursor, fwd_end)
-            requests_made += 1
-            if prices:
-                pending_frames.append(prices_to_dataframe(prices))
-            fwd_cursor = fwd_end
+        cached_max = ensure_utc_datetime(existing_df["timestamp"].max().to_pydatetime())
+        fwd_cursor = cached_max - candle_delta
+        fwd_chunks_since_flush = 0
+        try:
+            while fwd_cursor < ref_now_utc:
+                fwd_end = min(fwd_cursor + timedelta(days=chunk_days), ref_now_utc)
+                prices = client.fetch_prices(epic, resolution, fwd_cursor, fwd_end)
+                requests_made += 1
+                if prices:
+                    chunk_df = prices_to_dataframe(prices)
+                    completed_df, skipped = filter_completed_candles(
+                        chunk_df, resolution=resolution, now_utc=ref_now_utc
+                    )
+                    excluded_incomplete += skipped
+                    if not completed_df.empty:
+                        pending_frames.append(completed_df)
+                        has_unflushed_data = True
+                fwd_cursor = fwd_end
+                fwd_chunks_since_flush += 1
+                if fwd_chunks_since_flush >= save_every_chunks and has_unflushed_data:
+                    existing_df = _flush(state)
+                    fwd_chunks_since_flush = 0
+        finally:
+            if has_unflushed_data:
+                existing_df = _flush(state)
 
     # 2. Backfill backwards from earliest_checked_utc -> floor_utc
     backfill_complete = bool(state.get("backfill_complete", False))
     if not backfill_complete:
         if state.get("earliest_checked_utc"):
-            cursor_end = datetime.fromisoformat(state["earliest_checked_utc"])
+            cursor_end = ensure_utc_datetime(datetime.fromisoformat(state["earliest_checked_utc"]))
         elif not existing_df.empty:
-            cursor_end = existing_df["timestamp"].min().to_pydatetime()
+            cursor_end = ensure_utc_datetime(existing_df["timestamp"].min().to_pydatetime())
         else:
-            cursor_end = now_utc
+            cursor_end = ref_now_utc
 
         consecutive_empty = int(state.get("consecutive_empty", 0))
         chunks_since_flush = 0
 
-        while cursor_end > floor_utc and consecutive_empty < max_consecutive_empty_chunks:
-            cursor_start = max(cursor_end - timedelta(days=chunk_days), floor_utc)
-            prices = client.fetch_prices(epic, resolution, cursor_start, cursor_end)
-            requests_made += 1
+        try:
+            while cursor_end > floor_utc and consecutive_empty < max_consecutive_empty_chunks:
+                cursor_start = max(cursor_end - timedelta(days=chunk_days), floor_utc)
+                prices = client.fetch_prices(epic, resolution, cursor_start, cursor_end)
+                requests_made += 1
 
-            if prices:
-                pending_frames.append(prices_to_dataframe(prices))
-                consecutive_empty = 0
-            else:
-                consecutive_empty += 1
+                if prices:
+                    chunk_df = prices_to_dataframe(prices)
+                    completed_df, skipped = filter_completed_candles(
+                        chunk_df, resolution=resolution, now_utc=ref_now_utc
+                    )
+                    excluded_incomplete += skipped
+                    if not completed_df.empty:
+                        pending_frames.append(completed_df)
+                        has_unflushed_data = True
+                        consecutive_empty = 0
+                    else:
+                        consecutive_empty += 1
+                else:
+                    consecutive_empty += 1
 
-            cursor_end = cursor_start
-            chunks_since_flush += 1
+                cursor_end = cursor_start
+                chunks_since_flush += 1
 
-            state.update(
-                {
-                    "epic": epic,
-                    "resolution": resolution,
-                    "earliest_checked_utc": cursor_end.isoformat(),
-                    "consecutive_empty": consecutive_empty,
-                    "backfill_complete": False,
-                    "updated_at_utc": datetime.now(timezone.utc).isoformat(),
-                }
-            )
-            if chunks_since_flush >= save_every_chunks:
+                state.update(
+                    {
+                        "epic": epic,
+                        "resolution": resolution,
+                        "capital_env": client.config.env,
+                        "base_url": client.config.base_url,
+                        "earliest_checked_utc": cursor_end.isoformat(),
+                        "consecutive_empty": consecutive_empty,
+                        "backfill_complete": False,
+                    }
+                )
+                if chunks_since_flush >= save_every_chunks:
+                    existing_df = _flush(state)
+                    chunks_since_flush = 0
+        except Exception:
+            if has_unflushed_data or chunks_since_flush > 0:
                 existing_df = _flush(state)
-                chunks_since_flush = 0
+            raise
 
         state["backfill_complete"] = True
-        state["updated_at_utc"] = datetime.now(timezone.utc).isoformat()
         existing_df = _flush(state)
     else:
         existing_df = _flush(state)
 
-    summary = build_cache_summary(existing_df, epic=epic, resolution=resolution, requests_made=requests_made)
+    summary = build_cache_summary(
+        existing_df,
+        epic=epic,
+        resolution=resolution,
+        requests_made=requests_made,
+        capital_env=client.config.env,
+        excluded_incomplete_candles=excluded_incomplete,
+    )
     return existing_df, summary
 
 
@@ -506,11 +733,14 @@ def build_cache_summary(
     epic: str = "US100",
     resolution: str = "MINUTE_5",
     requests_made: int = 0,
+    capital_env: Optional[str] = None,
+    excluded_incomplete_candles: int = 0,
 ) -> Dict[str, Any]:
     if df.empty:
         return {
             "epic": epic,
             "resolution": resolution,
+            "capital_env": capital_env,
             "rows": 0,
             "start_utc": None,
             "end_utc": None,
@@ -518,15 +748,41 @@ def build_cache_summary(
             "has_bid_ask": False,
             "crossed_spread_rows": 0,
             "requests_made": requests_made,
+            "excluded_incomplete_candles": excluded_incomplete_candles,
         }
     start_ts = df["timestamp"].min()
     end_ts = df["timestamp"].max()
     years = (end_ts - start_ts).total_seconds() / (365.25 * 86400.0)
-    has_bid_ask = bool(df["close_bid"].notna().all() and df["close_ask"].notna().all())
-    crossed = int((df["close_ask"] < df["close_bid"]).sum()) if has_bid_ask else 0
+    has_bid_ask = bool(
+        all(
+            col in df.columns and df[col].notna().all()
+            for col in (
+                "open_bid",
+                "high_bid",
+                "low_bid",
+                "close_bid",
+                "open_ask",
+                "high_ask",
+                "low_ask",
+                "close_ask",
+            )
+        )
+    )
+    if has_bid_ask:
+        crossed = int(
+            (
+                (df["open_ask"] < df["open_bid"])
+                | (df["high_ask"] < df["high_bid"])
+                | (df["low_ask"] < df["low_bid"])
+                | (df["close_ask"] < df["close_bid"])
+            ).sum()
+        )
+    else:
+        crossed = 0
     return {
         "epic": epic,
         "resolution": resolution,
+        "capital_env": capital_env,
         "rows": int(len(df)),
         "start_utc": start_ts.isoformat(),
         "end_utc": end_ts.isoformat(),
@@ -534,6 +790,7 @@ def build_cache_summary(
         "has_bid_ask": has_bid_ask,
         "crossed_spread_rows": crossed,
         "requests_made": requests_made,
+        "excluded_incomplete_candles": excluded_incomplete_candles,
     }
 
 
