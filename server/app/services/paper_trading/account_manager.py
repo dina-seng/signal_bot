@@ -159,6 +159,15 @@ class VirtualAccountManager:
                     account = self._find_active_account(db)
         return account
 
+    def get_account(self, db: Session, account_id: int) -> Optional[VirtualAccount]:
+        """Return a virtual account by primary key ID, or None if not found."""
+        try:
+            return db.get(VirtualAccount, account_id)
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Account #%s lookup failed (%s); trying legacy columns.", account_id, exc)
+            return self._legacy_active_account(db, account_id=account_id)
+
     def get_active_account(self, db: Session) -> Optional[VirtualAccount]:
         """Return the active paper account, or None. Never creates one implicitly."""
         return self._find_active_account(db)

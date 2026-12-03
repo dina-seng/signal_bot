@@ -183,73 +183,108 @@ class AutomatedMarketScanner:
         pnl = float(getattr(trade, "realized_pnl", 0.0) or 0.0)
         return "TP" if pnl > 0 else "SL"
 
+    @staticmethod
+    def _resolve_trade_strategy_name(
+        trade: PaperTrade, db: Optional[Session] = None
+    ) -> Optional[str]:
+        """Resolve human-readable strategy label for a paper trade."""
+        sym = str(getattr(trade, "symbol", "") or "").strip().upper()
+        if sym == "US100" or getattr(trade, "broker_profile", None) == "capital_com_us100":
+            return "US100 ORB"
+        if db is not None:
+            sig_id = getattr(trade, "signal_id", None)
+            if sig_id:
+                try:
+                    sig_row = db.get(Signal, sig_id)
+                    if sig_row and getattr(sig_row, "strategy_name", None):
+                        return str(sig_row.strategy_name)
+                except Exception:
+                    pass
+            acc_id = getattr(trade, "account_id", None)
+            if acc_id:
+                try:
+                    from app.models.paper import VirtualAccount
+
+                    acc = db.get(VirtualAccount, acc_id)
+                    if acc and str(getattr(acc, "name", "") or "") == "smc_pro_paper":
+                        return "SMC_PRO"
+                except Exception:
+                    pass
+        return None
+
     async def _send_trade_exit_alert(
         self, trade: PaperTrade, ev: str = "", db: Optional[Session] = None
     ) -> bool:
         """Broadcast the correct TP/SL template for one closed position."""
-        reason = str(getattr(trade, "exit_reason", "") or "").upper()
-        exit_kind = self._classify_exit(trade, ev)
-        timestamp = trade.closed_at or trade.opened_at
-
-        if exit_kind == "EOD":
-            msg_text = self.formatter.format_orb_eod_exit(
-                symbol=trade.symbol,
-                price=trade.exit_price or trade.current_price,
-                total_pnl=trade.realized_pnl,
-                return_r=trade.return_r,
-                closed_lots=trade.initial_position_size,
-                timestamp=timestamp,
-            )
-        elif exit_kind == "TP":
-            remaining = float(trade.remaining_position_size or 0.0)
-            if (reason == "TP1_HIT" or "reached TP1" in ev) and remaining > 1e-9:
-                closed_l = round(trade.initial_position_size - remaining, 2)
-                if closed_l <= 0:
-                    closed_l = trade.initial_position_size
-                msg_text = self.formatter.format_tp1_hit(
-                    symbol=trade.symbol,
-                    price=trade.exit_price or trade.take_profit_1,
-                    realized_pnl=trade.realized_pnl,
-                    new_sl=trade.stop_loss,
-                    closed_lots=closed_l,
-                    remaining_lots=remaining,
-                    timestamp=timestamp,
-                )
-            elif reason == "TP2_HIT" or "hit TP2" in ev:
-                msg_text = self.formatter.format_tp2_hit(
-                    symbol=trade.symbol,
-                    price=trade.exit_price or trade.take_profit_2,
-                    total_pnl=trade.realized_pnl,
-                    return_r=trade.return_r,
-                    closed_lots=trade.initial_position_size,
-                    timestamp=timestamp,
-                )
-            else:
-                # Full exit at TP1 (single-target execution) or any other TP
-                # close that is not the partial-TP1 / TP2 lifecycle event.
-                msg_text = self.formatter.format_take_profit_hit(
-                    symbol=trade.symbol,
-                    price=trade.exit_price or trade.current_price or trade.take_profit_1,
-                    total_pnl=trade.realized_pnl,
-                    return_r=trade.return_r,
-                    closed_lots=trade.initial_position_size,
-                    timestamp=timestamp,
-                )
-        else:
-            is_be = reason == "BREAK_EVEN" or "BREAK_EVEN" in ev
-            msg_text = self.formatter.format_sl_hit(
-                symbol=trade.symbol,
-                price=trade.exit_price or trade.stop_loss,
-                loss_pnl=trade.realized_pnl,
-                is_be=is_be,
-                closed_lots=trade.initial_position_size,
-                return_r=trade.return_r,
-                timestamp=timestamp,
-            )
-
         owned_db = db is None
         session = db or SessionLocal()
         try:
+            reason = str(getattr(trade, "exit_reason", "") or "").upper()
+            exit_kind = self._classify_exit(trade, ev)
+            timestamp = trade.closed_at or trade.opened_at
+            strategy_name = self._resolve_trade_strategy_name(trade, db=session)
+
+            if exit_kind == "EOD":
+                msg_text = self.formatter.format_orb_eod_exit(
+                    symbol=trade.symbol,
+                    price=trade.exit_price or trade.current_price,
+                    total_pnl=trade.realized_pnl,
+                    return_r=trade.return_r,
+                    closed_lots=trade.initial_position_size,
+                    timestamp=timestamp,
+                )
+            elif exit_kind == "TP":
+                remaining = float(trade.remaining_position_size or 0.0)
+                if (reason == "TP1_HIT" or "reached TP1" in ev) and remaining > 1e-9:
+                    closed_l = round(trade.initial_position_size - remaining, 2)
+                    if closed_l <= 0:
+                        closed_l = trade.initial_position_size
+                    msg_text = self.formatter.format_tp1_hit(
+                        symbol=trade.symbol,
+                        price=trade.exit_price or trade.take_profit_1,
+                        realized_pnl=trade.realized_pnl,
+                        new_sl=trade.stop_loss,
+                        closed_lots=closed_l,
+                        remaining_lots=remaining,
+                        timestamp=timestamp,
+                        strategy_name=strategy_name,
+                    )
+                elif reason == "TP2_HIT" or "hit TP2" in ev:
+                    msg_text = self.formatter.format_tp2_hit(
+                        symbol=trade.symbol,
+                        price=trade.exit_price or trade.take_profit_2,
+                        total_pnl=trade.realized_pnl,
+                        return_r=trade.return_r,
+                        closed_lots=trade.initial_position_size,
+                        timestamp=timestamp,
+                        strategy_name=strategy_name,
+                    )
+                else:
+                    # Full exit at TP1 (single-target execution) or any other TP
+                    # close that is not the partial-TP1 / TP2 lifecycle event.
+                    msg_text = self.formatter.format_take_profit_hit(
+                        symbol=trade.symbol,
+                        price=trade.exit_price or trade.current_price or trade.take_profit_1,
+                        total_pnl=trade.realized_pnl,
+                        return_r=trade.return_r,
+                        closed_lots=trade.initial_position_size,
+                        timestamp=timestamp,
+                        strategy_name=strategy_name,
+                    )
+            else:
+                is_be = reason == "BREAK_EVEN" or "BREAK_EVEN" in ev
+                msg_text = self.formatter.format_sl_hit(
+                    symbol=trade.symbol,
+                    price=trade.exit_price or trade.stop_loss,
+                    loss_pnl=trade.realized_pnl,
+                    is_be=is_be,
+                    closed_lots=trade.initial_position_size,
+                    return_r=trade.return_r,
+                    timestamp=timestamp,
+                    strategy_name=strategy_name,
+                    exit_reason=reason,
+                )
+
             await broadcast_to_subscribers(
                 session, self.telegram_client, text=msg_text, signal_id=trade.signal_id
             )
@@ -400,13 +435,16 @@ class AutomatedMarketScanner:
         )
         if broadcast_to_telegram:
             try:
-                await broadcast_to_subscribers(
+                send_results = await broadcast_to_subscribers(
                     db,
                     self.telegram_client,
-                    text=self.formatter.format_auto_execution(trade),
+                    text=self.formatter.format_auto_execution(
+                        trade, strategy_name=getattr(sig, "strategy_name", None)
+                    ),
                     signal_id=sig.id or sig.fingerprint,
                 )
-                if db_signal is not None and not db_signal.is_broadcasted:
+                delivered = any(r.success and not r.error for r in send_results)
+                if delivered and db_signal is not None and not db_signal.is_broadcasted:
                     db_signal.is_broadcasted = True
                     db.commit()
             except Exception as e:
@@ -614,9 +652,6 @@ class AutomatedMarketScanner:
             else:
                 target_timeframes = list(settings.SCANNER_TIMEFRAMES)
 
-            # Ensure fingerprints cache is seeded
-            self._seed_fingerprints_from_db(db)
-
             signals_found = 0
             signals_broadcast = 0
             paper_trades_opened = 0
@@ -772,6 +807,8 @@ class AutomatedMarketScanner:
                         )
                         if auto_trade is not None:
                             paper_trades_opened += 1
+                            if broadcast_to_telegram:
+                                signals_broadcast += 1
                     else:
                         # Global kill switches suppress the whole dispatch, never
                         # an alert-only fallback.
@@ -808,7 +845,10 @@ class AutomatedMarketScanner:
                 if broadcast_to_telegram and sync_report.events:
                     import re
                     for ev in sync_report.events:
-                        if any(k in ev for k in ("TP1", "TP2", "SL_HIT", "BREAK_EVEN", "EOD_EXIT")):
+                        if any(
+                            k in ev
+                            for k in ("TP1", "TP2", "SL_HIT", "BREAK_EVEN", "EOD_EXIT", "MARGIN_STOP_OUT")
+                        ):
                             try:
                                 msg_sent = False
                                 match = re.search(r"Position #(\d+)", ev)

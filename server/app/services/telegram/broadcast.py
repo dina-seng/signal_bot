@@ -42,12 +42,15 @@ async def broadcast_to_subscribers(
             select(User.telegram_id).where(User.telegram_id.isnot(None))
         ).all()
     ]
-    targets = [str(chat_id) for chat_id in telegram_ids]
+    targets: List[tuple[Optional[int], Optional[str]]] = [
+        (tid, str(tid)) for tid in telegram_ids
+    ]
     if not targets:
-        targets = [settings.TELEGRAM_CHAT_ID] if settings.TELEGRAM_CHAT_ID else [None]
+        fallback_chat = settings.TELEGRAM_CHAT_ID or None
+        targets = [(None, fallback_chat)]
 
     results: List[TelegramMessageResponse] = []
-    for index, chat_id in enumerate(targets):
+    for index, (raw_tid, chat_id) in enumerate(targets):
         if index:
             await asyncio.sleep(settings.TELEGRAM_BROADCAST_DELAY_SECONDS)
         try:
@@ -63,14 +66,18 @@ async def broadcast_to_subscribers(
             continue
         results.append(result)
 
-        if not result.success and _is_blocked(result.error):
+        if not result.success and _is_blocked(result.error) and raw_tid is not None:
             logger.warning(
                 "Telegram user %s blocked the bot or is unreachable; unsubscribing.", chat_id
             )
-            blocked = db.scalars(
-                select(User).where(User.telegram_id == chat_id)
-            ).first()
-            if blocked is not None:
-                blocked.telegram_id = None
-                db.commit()
+            try:
+                blocked = db.scalars(
+                    select(User).where(User.telegram_id == raw_tid)
+                ).first()
+                if blocked is not None:
+                    blocked.telegram_id = None
+                    db.commit()
+            except Exception as db_exc:
+                db.rollback()
+                logger.warning("Failed to unsubscribe blocked Telegram user %s: %s", chat_id, db_exc)
     return results

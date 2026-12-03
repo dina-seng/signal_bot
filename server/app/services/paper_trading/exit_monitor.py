@@ -20,7 +20,8 @@ from app.services.market_data import get_market_data_provider
 from app.services.market_data.cache import CachedMarketDataProvider
 from app.services.paper_trading import PaperTradingService
 
-_EXIT_EVENT_KEYS = ("TP1", "TP2", "SL_HIT", "BREAK_EVEN", "EOD_EXIT")
+_EXIT_EVENT_KEYS = ("TP1", "TP2", "SL_HIT", "BREAK_EVEN", "EOD_EXIT", "MARGIN_STOP_OUT")
+_BACKGROUND_NOTIFY_TASKS: set[asyncio.Task] = set()
 
 
 async def _notify_exit(db, event: str) -> None:
@@ -36,6 +37,21 @@ async def _notify_exit(db, event: str) -> None:
             await get_shared_scanner()._send_trade_exit_alert(trade, event, db=db)
     except Exception as exc:
         logger.warning("[exit-monitor] Telegram close alert failed: %s", exc)
+
+
+async def _notify_exit_detached(event: str) -> None:
+    """Run exit Telegram broadcast in an isolated DB session off the 0.5s tick loop."""
+    db = SessionLocal()
+    try:
+        await _notify_exit(db, event)
+    finally:
+        db.close()
+
+
+def _schedule_exit_notification(event: str) -> None:
+    task = asyncio.create_task(_notify_exit_detached(event), name="exit-monitor-telegram")
+    _BACKGROUND_NOTIFY_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_NOTIFY_TASKS.discard)
 
 
 async def _monitor_loop(provider, service: PaperTradingService) -> None:
@@ -102,7 +118,7 @@ async def _monitor_loop(provider, service: PaperTradingService) -> None:
                             datetime.now(timezone.utc).isoformat(),
                             event,
                         )
-                        await _notify_exit(db, event)
+                        _schedule_exit_notification(event)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

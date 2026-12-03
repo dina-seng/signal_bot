@@ -8,6 +8,7 @@ import { ActivePositionsTable } from '../components/ActivePositionsTable';
 import { NotificationSettings } from '../components/NotificationSettings';
 import { NewsRiskMonitor } from '../components/NewsRiskMonitor';
 import { TradingChart } from '../components/TradingChart';
+import { TradingViewWidget } from '../components/TradingViewWidget';
 import { SystemTelemetry } from '../components/SystemTelemetry';
 import { GlassCard } from '../components/ui/GlassCard';
 import { ToastContainer, ToastMessage } from '../components/Toast';
@@ -49,7 +50,7 @@ import {
 } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { formatPrice, getTimeUntil } from '../utils/formatters';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { Activity, AlertTriangle, CandlestickChart, RefreshCw } from 'lucide-react';
 
 const SUPPORTED_PAIRS: PairSymbol[] = ['XAU/USD'];
 
@@ -65,6 +66,7 @@ export const Dashboard: React.FC = () => {
   const [news, setNews] = useState<NewsEvent[]>(initialNewsEvents);
   const [riskStatus, setRiskStatus] = useState<RiskStatus>(initialRiskStatus);
   const [selectedChartSymbol, setSelectedChartSymbol] = useState<PairSymbol>('XAU/USD');
+  const [chartViewMode, setChartViewMode] = useState<'signals' | 'live'>('signals');
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('ALL');
   const [orbPaperData, setOrbPaperData] = useState<OrbPaperPerformanceResponse | null>(null);
   const [livePrices, setLivePrices] = useState<Record<string, number>>({});
@@ -992,6 +994,13 @@ export const Dashboard: React.FC = () => {
     });
   };
 
+  const handleAssetFilterChange = useCallback((filter: AssetFilter) => {
+    setAssetFilter(filter);
+    if (filter === 'XAU/USD' || filter === 'US100') {
+      setSelectedChartSymbol(filter);
+    }
+  }, []);
+
   const handleSelectSignalForChart = (symbol: PairSymbol) => {
     setSelectedChartSymbol(symbol);
     const chartEl = document.getElementById('chart-section');
@@ -999,6 +1008,75 @@ export const Dashboard: React.FC = () => {
       chartEl.scrollIntoView({ behavior: 'smooth' });
     }
   };
+
+  const renderChartPanel = () => (
+    <div className="w-full min-w-0">
+      {/* Two-Chart Toggle Header: Bot Signals (lightweight-charts) vs Live Market (TradingView) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 sm:px-5 pt-3.5 sm:pt-4 pb-2.5 border-b border-white/10">
+        <div
+          role="tablist"
+          aria-label="Chart Mode"
+          className="inline-flex items-center p-0.5 rounded-xl bg-[#0a0b10] border border-[#1d2230]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={chartViewMode === 'signals'}
+            onClick={() => setChartViewMode('signals')}
+            className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer touch-manipulation ${
+              chartViewMode === 'signals'
+                ? 'bg-[#161922] text-cyan-300 border border-cyan-500/30 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Bot Signals</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={chartViewMode === 'live'}
+            onClick={() => setChartViewMode('live')}
+            className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer touch-manipulation ${
+              chartViewMode === 'live'
+                ? 'bg-[#161922] text-emerald-300 border border-emerald-500/30 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            <CandlestickChart className="w-3.5 h-3.5" />
+            <span>Live Market</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">Asset:</span>
+          <select
+            aria-label="Select chart asset"
+            value={selectedChartSymbol}
+            onChange={(e) => setSelectedChartSymbol(e.target.value as PairSymbol)}
+            className="min-h-[36px] sm:min-h-0 px-2.5 py-1 rounded-lg bg-[#0a0b10] text-xs font-mono font-semibold text-slate-200 border border-[#1d2230] focus:outline-none focus:border-cyan-400/50 cursor-pointer"
+          >
+            <option value="XAU/USD">XAU/USD (Gold)</option>
+            <option value="US100">US100 (Nasdaq)</option>
+          </select>
+        </div>
+      </div>
+
+      {chartViewMode === 'signals' ? (
+        <TradingChart
+          selectedSymbol={selectedChartSymbol}
+          onSymbolChange={(sym) => setSelectedChartSymbol(sym)}
+          latestQuote={latestQuote}
+          signals={signals}
+          activeSignal={signals.find((s) => s.symbol === selectedChartSymbol && s.hasActiveSignal)}
+        />
+      ) : (
+        <div className="p-3.5 sm:p-5">
+          <TradingViewWidget symbol={selectedChartSymbol} />
+        </div>
+      )}
+    </div>
+  );
 
   // Non-admin users never see (or keep) the admin-only settings tab.
   useEffect(() => {
@@ -1244,20 +1322,14 @@ export const Dashboard: React.FC = () => {
                     onTriggerScan={handleScanMarkets}
                     executedSymbols={positions.map((p) => p.symbol)}
                     assetFilter={assetFilter}
-                    onAssetFilterChange={setAssetFilter}
+                    onAssetFilterChange={handleAssetFilterChange}
                     orbPaperData={orbPaperData}
                   />
                 </GlassCard>
 
-                {/* Right Column (Desktop ~60%): XAU/USD Chart with Lightweight Charts */}
+                {/* Right Column (Desktop ~60%): Two-Chart Panel (Bot Signals / Live Market) */}
                 <GlassCard id="chart-section" className="order-2 w-full min-w-0" glowColor="cyan">
-                  <TradingChart
-                    selectedSymbol={selectedChartSymbol}
-                    onSymbolChange={(sym) => setSelectedChartSymbol(sym)}
-                    latestQuote={latestQuote}
-                    signals={signals}
-                    activeSignal={signals.find((s) => s.symbol === selectedChartSymbol && s.hasActiveSignal)}
-                  />
+                  {renderChartPanel()}
                 </GlassCard>
               </div>
 
@@ -1321,18 +1393,12 @@ export const Dashboard: React.FC = () => {
                   onTriggerScan={handleScanMarkets}
                   executedSymbols={positions.map((p) => p.symbol)}
                   assetFilter={assetFilter}
-                  onAssetFilterChange={setAssetFilter}
+                  onAssetFilterChange={handleAssetFilterChange}
                   orbPaperData={orbPaperData}
                 />
               </GlassCard>
               <GlassCard id="chart-section" className="order-2 w-full min-w-0" glowColor="cyan">
-                <TradingChart
-                  selectedSymbol={selectedChartSymbol}
-                  onSymbolChange={(sym) => setSelectedChartSymbol(sym)}
-                  latestQuote={latestQuote}
-                  signals={signals}
-                  activeSignal={signals.find((s) => s.symbol === selectedChartSymbol && s.hasActiveSignal)}
-                />
+                {renderChartPanel()}
               </GlassCard>
             </div>
           )}
@@ -1350,13 +1416,7 @@ export const Dashboard: React.FC = () => {
                 />
               </GlassCard>
               <GlassCard id="chart-section" className="col-span-12 lg:col-span-5" glowColor="cyan">
-                <TradingChart
-                  selectedSymbol={selectedChartSymbol}
-                  onSymbolChange={(sym) => setSelectedChartSymbol(sym)}
-                  latestQuote={latestQuote}
-                  signals={signals}
-                  activeSignal={signals.find((s) => s.symbol === selectedChartSymbol && s.hasActiveSignal)}
-                />
+                {renderChartPanel()}
               </GlassCard>
             </div>
           )}

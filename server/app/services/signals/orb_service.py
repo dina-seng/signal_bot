@@ -494,44 +494,73 @@ class ORBService:
 
         if in_entry:
             sig_resp = self.evaluate_signal(db=db, now_utc=ref, persist_qualified=True)
-            if (
-                sig_resp is not None
-                and sig_resp.id is not None
-                and auto_paper_trade
-                and settings.PAPER_TRADING
-                and settings.SCANNER_AUTO_TRADE_PAPER
-            ):
-                try:
-                    paper_trade = self.paper_service.trade_from_signal(
-                        db=db,
-                        request=AutoTradeSignalRequest(
-                            signal_id=sig_resp.id,
-                            symbol=self.SYMBOL,
-                            timeframe=self.TIMEFRAME,
-                            risk_percent=float(getattr(settings, "ORB_RISK_PERCENT", 1.0)),
-                            opened_at=ref,
-                        ),
-                    )
-                    logger.info(
-                        f"[US100 ORB] PAPER TRADE #{paper_trade.id} OPENED: "
-                        f"{paper_trade.direction} US100 @ {paper_trade.entry_price:.2f} "
-                        f"| SL={paper_trade.stop_loss:.2f} | Lot={paper_trade.initial_position_size:.2f}"
-                    )
-                    if broadcast_to_telegram:
-                        msg_text = self.formatter.format_auto_execution(paper_trade)
-                        await broadcast_to_subscribers(
-                            db,
-                            self.telegram_client,
-                            text=msg_text,
-                            signal_id=sig_resp.id,
+            if sig_resp is not None and sig_resp.id is not None:
+                if (
+                    auto_paper_trade
+                    and settings.PAPER_TRADING
+                    and settings.SCANNER_AUTO_TRADE_PAPER
+                ):
+                    try:
+                        paper_trade = self.paper_service.trade_from_signal(
+                            db=db,
+                            request=AutoTradeSignalRequest(
+                                signal_id=sig_resp.id,
+                                symbol=self.SYMBOL,
+                                timeframe=self.TIMEFRAME,
+                                risk_percent=float(getattr(settings, "ORB_RISK_PERCENT", 1.0)),
+                                opened_at=ref,
+                            ),
                         )
-                        db_sig = db.get(Signal, sig_resp.id)
-                        if db_sig is not None:
-                            db_sig.is_broadcasted = True
-                            db.commit()
-                except Exception as exc:
-                    db.rollback()
-                    logger.error(f"[US100 ORB] Paper trade execution failed: {exc}", exc_info=True)
+                        logger.info(
+                            f"[US100 ORB] PAPER TRADE #{paper_trade.id} OPENED: "
+                            f"{paper_trade.direction} US100 @ {paper_trade.entry_price:.2f} "
+                            f"| SL={paper_trade.stop_loss:.2f} | Lot={paper_trade.initial_position_size:.2f}"
+                        )
+                        if broadcast_to_telegram:
+                            msg_text = self.formatter.format_auto_execution(
+                                paper_trade, strategy_name=self.STRATEGY_LABEL
+                            )
+                            send_results = await broadcast_to_subscribers(
+                                db,
+                                self.telegram_client,
+                                text=msg_text,
+                                signal_id=sig_resp.id,
+                            )
+                            if any(r.success and not r.error for r in send_results):
+                                db_sig = db.get(Signal, sig_resp.id)
+                                if db_sig is not None:
+                                    db_sig.is_broadcasted = True
+                                    db.commit()
+                    except Exception as exc:
+                        db.rollback()
+                        logger.error(f"[US100 ORB] Paper trade execution failed: {exc}", exc_info=True)
+                        if broadcast_to_telegram:
+                            try:
+                                await broadcast_to_subscribers(
+                                    db,
+                                    self.telegram_client,
+                                    text=self.formatter.format_trade_rejection(
+                                        sig_resp, str(exc), getattr(exc, "hints", {})
+                                    ),
+                                    signal_id=sig_resp.id,
+                                )
+                            except Exception as rej_err:
+                                logger.warning(f"[US100 ORB] Rejection alert failed: {rej_err}")
+                elif broadcast_to_telegram:
+                    db_sig = db.get(Signal, sig_resp.id)
+                    if db_sig is not None and not db_sig.is_broadcasted:
+                        try:
+                            send_results = await broadcast_to_subscribers(
+                                db,
+                                self.telegram_client,
+                                text=self.formatter.format_signal_alert(sig_resp),
+                                signal_id=sig_resp.id,
+                            )
+                            if any(r.success and not r.error for r in send_results):
+                                db_sig.is_broadcasted = True
+                                db.commit()
+                        except Exception as sig_err:
+                            logger.warning(f"[US100 ORB] Signal alert failed: {sig_err}")
 
         # Sync any open US100 paper position (10% ATR stop loss & 15:55 ET EOD liquidation)
         exit_events_count = 0
@@ -544,61 +573,51 @@ class ORBService:
             .limit(1)
         ).first()
         if open_orb is not None:
-            latest_c = db.scalars(
-                select(Candle)
-                .where(Candle.symbol == self.SYMBOL, Candle.timeframe == self.TIMEFRAME)
-                .order_by(desc(Candle.timestamp))
-                .limit(1)
-            ).first()
-            if latest_c is None:
+            prices = None
+            try:
+                from app.api.v1.market import get_cached_quote
+
+                quote = get_cached_quote(self.SYMBOL)
+                if quote is not None and float(quote.price) > 0 and not quote.is_stale:
+                    prices = {self.SYMBOL: float(quote.price)}
+            except Exception:
+                prices = None
+
+            if prices is None:
                 latest_c = db.scalars(
                     select(Candle)
-                    .where(Candle.symbol == self.SYMBOL)
+                    .where(Candle.symbol == self.SYMBOL, Candle.timeframe == self.TIMEFRAME)
                     .order_by(desc(Candle.timestamp))
                     .limit(1)
                 ).first()
-            prices = {self.SYMBOL: float(latest_c.close)} if latest_c is not None else None
+                if latest_c is None:
+                    latest_c = db.scalars(
+                        select(Candle)
+                        .where(Candle.symbol == self.SYMBOL)
+                        .order_by(desc(Candle.timestamp))
+                        .limit(1)
+                    ).first()
+                prices = {self.SYMBOL: float(latest_c.close)} if latest_c is not None else None
+
             sync_report = self.paper_service.sync_prices(
                 db=db, symbol_prices=prices, now_utc=ref
             )
             for ev in sync_report.events:
-                if any(k in ev for k in ("SL_HIT", "EOD_EXIT", "BREAK_EVEN")):
+                if any(k in ev for k in ("SL_HIT", "EOD_EXIT", "BREAK_EVEN", "MARGIN_STOP_OUT")):
                     exit_events_count += 1
                     if broadcast_to_telegram:
                         try:
                             import re
+                            from app.services.telegram.scanner import AutomatedMarketScanner
 
                             match = re.search(r"Position #(\d+)", ev)
                             if match:
                                 t = db.get(PaperTrade, int(match.group(1)))
                                 if t is not None:
-                                    reason = str(getattr(t, "exit_reason", "") or "").upper()
-                                    ts = t.closed_at or t.opened_at
-                                    if reason in {"EOD_EXIT", "EOD_1555_ET", "EOD"}:
-                                        msg_text = self.formatter.format_orb_eod_exit(
-                                            symbol=t.symbol,
-                                            price=t.exit_price or t.current_price,
-                                            total_pnl=t.realized_pnl,
-                                            return_r=t.return_r,
-                                            closed_lots=t.initial_position_size,
-                                            timestamp=ts,
-                                        )
-                                    else:
-                                        msg_text = self.formatter.format_sl_hit(
-                                            symbol=t.symbol,
-                                            price=t.exit_price or t.stop_loss,
-                                            loss_pnl=t.realized_pnl,
-                                            is_be=reason == "BREAK_EVEN",
-                                            closed_lots=t.initial_position_size,
-                                            return_r=t.return_r,
-                                            timestamp=ts,
-                                        )
-                                    await broadcast_to_subscribers(
-                                        db,
-                                        self.telegram_client,
-                                        text=msg_text,
-                                        signal_id=t.signal_id,
+                                    exit_sender = AutomatedMarketScanner(
+                                        telegram_client=self.telegram_client
                                     )
+                                    await exit_sender._send_trade_exit_alert(t, ev, db=db)
                         except Exception as send_err:
                             logger.warning(f"[US100 ORB] Exit alert failed: {send_err}")
 
