@@ -284,6 +284,15 @@ class PaperOrderExecutor:
 
     def get_latest_market_price(self, db: Session, symbol: str) -> float:
         """Fetch the most recent closing price for a symbol from database."""
+        if str(symbol or "").strip().upper() == "US100":
+            c_5m = db.scalars(
+                select(Candle)
+                .where(Candle.symbol == symbol, Candle.timeframe == "5m")
+                .order_by(desc(Candle.timestamp))
+                .limit(1)
+            ).first()
+            if c_5m:
+                return float(c_5m.close)
         stmt = (
             select(Candle)
             .where(Candle.symbol == symbol)

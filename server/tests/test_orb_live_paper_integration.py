@@ -394,3 +394,163 @@ def test_capital_com_provider_fetch_quote():
     assert q.bid == pytest.approx(21005.0)
     assert q.ask == pytest.approx(21007.0)
     assert q.provider == "capital_com"
+
+
+def test_orb_prior_daily_atr_includes_yesterday_midnight_utc_bar_and_blocks_doji_and_countertrend(test_db_session):
+    """Audit regression checks:
+    1) Capital.com midnight-UTC 1d bar for yesterday is included in 14d ATR (zero lookahead on today).
+    2) Doji first 5m bar (open == close) produces NO trade.
+    3) Red first 5m bar (close < open) ONLY allows SELL on breakdown below Low, ignoring High break.
+    """
+    paper = PaperTradingService()
+    sess_date = date(2026, 12, 3)
+
+    # 15 completed midnight-UTC daily bars prior to 2026-12-03:
+    # First 14 days have range = 200.0; Dec 2 (yesterday) expands to 480.0.
+    # Today (Dec 3) has an absurd 5000.0 range that MUST be ignored (zero lookahead).
+    cur = date(2026, 11, 12)
+    prior_dates: List[date] = []
+    while len(prior_dates) < 15:
+        if cur.weekday() < 5 and cur < sess_date:
+            prior_dates.append(cur)
+        cur += timedelta(days=1)
+
+    for idx, d in enumerate(prior_dates):
+        rng = 480.0 if idx == len(prior_dates) - 1 else 200.0
+        test_db_session.add(
+            Candle(
+                symbol="US100",
+                timeframe="1d",
+                timestamp=datetime(d.year, d.month, d.day, 0, 0, tzinfo=timezone.utc),
+                open=21000.0,
+                high=21000.0 + rng,
+                low=21000.0,
+                close=21050.0,
+                volume=10000.0,
+                source="capital_com",
+            )
+        )
+    test_db_session.add(
+        Candle(
+            symbol="US100",
+            timeframe="1d",
+            timestamp=datetime(2026, 12, 3, 0, 0, tzinfo=timezone.utc),
+            open=21000.0,
+            high=26000.0,
+            low=21000.0,
+            close=21050.0,
+            volume=10000.0,
+            source="capital_com",
+        )
+    )
+    test_db_session.commit()
+
+    orb = ORBService(paper_service=paper, telegram_client=MockTelegramClient())
+    atr_val = orb.get_prior_daily_atr(test_db_session, session_date=sess_date)
+    # Wilder ATR(14): first 14 bars TR=200 -> ATR=200; 15th bar (Dec 2) TR=480 -> (200*13 + 480)/14 = 220.0
+    assert atr_val == pytest.approx(220.0)
+
+    # Case A: Doji at 09:30 (open == close == 21000) followed by breakout above OR High -> NO TRADE
+    doji_bars = [
+        CandleCreate(
+            symbol="US100",
+            timeframe="5m",
+            timestamp=_ny_dt(2026, 12, 3, 9, 30),
+            open=21000.0,
+            high=21020.0,
+            low=20980.0,
+            close=21000.0,
+            volume=500.0,
+            source="capital_com",
+        ),
+        CandleCreate(
+            symbol="US100",
+            timeframe="5m",
+            timestamp=_ny_dt(2026, 12, 3, 9, 35),
+            open=21000.0,
+            high=21050.0,
+            low=20999.0,
+            close=21045.0,
+            volume=500.0,
+            source="capital_com",
+        ),
+    ]
+    res_doji = orb.orb_strategy.evaluate_bar_window("US100", doji_bars, daily_atr=atr_val)
+    assert res_doji.direction == SignalDirection.WAIT
+    assert "OR_DOJI" in res_doji.reasons[0]
+
+    # Case B: Red candle at 09:30 (open=21020 > close=20990, OR High=21025, OR Low=20980)
+    # Price first breaks UP above OR High at 09:35 (must ignore — Red = Short ONLY), then breaks DOWN below OR Low at 09:40 -> SELL!
+    red_bars = [
+        CandleCreate(
+            symbol="US100",
+            timeframe="5m",
+            timestamp=_ny_dt(2026, 12, 3, 9, 30),
+            open=21020.0,
+            high=21025.0,
+            low=20980.0,
+            close=20990.0,
+            volume=500.0,
+            source="capital_com",
+        ),
+        CandleCreate(
+            symbol="US100",
+            timeframe="5m",
+            timestamp=_ny_dt(2026, 12, 3, 9, 35),
+            open=20990.0,
+            high=21035.0,
+            low=20985.0,
+            close=21030.0,
+            volume=500.0,
+            source="capital_com",
+        ),
+    ]
+    res_up_on_red = orb.orb_strategy.evaluate_bar_window("US100", red_bars, daily_atr=atr_val)
+    assert res_up_on_red.direction == SignalDirection.WAIT
+
+    red_bars.append(
+        CandleCreate(
+            symbol="US100",
+            timeframe="5m",
+            timestamp=_ny_dt(2026, 12, 3, 9, 40),
+            open=21030.0,
+            high=21032.0,
+            low=20975.0,
+            close=20978.0,
+            volume=500.0,
+            source="capital_com",
+        )
+    )
+    for b in red_bars:
+        test_db_session.add(
+            Candle(
+                symbol=b.symbol,
+                timeframe=b.timeframe,
+                timestamp=b.timestamp,
+                open=b.open,
+                high=b.high,
+                low=b.low,
+                close=b.close,
+                volume=b.volume,
+                source=b.source,
+            )
+        )
+    test_db_session.commit()
+
+    cycle_short = asyncio.run(
+        orb.run_cycle(
+            test_db_session,
+            now_utc=_ny_dt(2026, 12, 3, 9, 45),
+            sync_data=False,
+            broadcast_to_telegram=False,
+            auto_paper_trade=True,
+        )
+    )
+    assert cycle_short.signal is not None
+    assert cycle_short.signal.direction == SignalDirection.SELL
+    assert cycle_short.paper_trade is not None
+    trade = test_db_session.get(PaperTrade, cycle_short.paper_trade.id)
+    assert trade.direction == "SELL"
+    assert trade.take_profit_1 == 0.0
+    # 10% of Daily ATR14 (220.0) = 22.0 pts attached at entry
+    assert abs(trade.stop_loss - trade.entry_price) == pytest.approx(22.0)

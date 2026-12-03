@@ -108,6 +108,33 @@ def is_orb_entry_window(now_utc: Optional[datetime] = None) -> bool:
     return dt_time(9, 35) <= cur_t < dt_time(11, 30)
 
 
+def _daily_bar_session_date(ts: datetime) -> date:
+    """Resolve the US trading session date for a Daily candle timestamp.
+
+    Capital.com ``DAY`` candles use midnight UTC (e.g. ``2026-12-02T00:00:00Z``),
+    which falls at 19:00 ET on the previous calendar date if naively shifted to
+    NY time. Alpaca daily bars use ``09:30 ET``. Handle both consistently.
+    """
+    ts_utc = ensure_utc_datetime(ts)
+    if ts_utc is None:
+        return datetime.now(timezone.utc).date()
+    if ts_utc.hour == 0 and ts_utc.minute == 0 and ts_utc.second == 0:
+        return ts_utc.date()
+    return ts_utc.astimezone(NY_TZ).date()
+
+
+def _previous_trading_day(d: date) -> date:
+    """Return the most recent NY equity trading weekday strictly before ``d``."""
+    cur = d - timedelta(days=1)
+    for _ in range(10):
+        if cur.weekday() < 5:
+            sched = _session_schedule(cur)
+            if sched is None or sched.is_trading_day:
+                return cur
+        cur -= timedelta(days=1)
+    return cur
+
+
 class ORBService:
     """Dedicated US100 5m ORB scanner, risk resolver, and paper execution coordinator."""
 
@@ -178,16 +205,14 @@ class ORBService:
         prior_days = [
             c
             for c in daily_rows
-            if ensure_utc_datetime(c.timestamp).astimezone(NY_TZ).date() < ny_date
+            if _daily_bar_session_date(c.timestamp) < ny_date
         ]
         needs_daily = len(prior_days) < (self.orb_strategy.config.atr_period + 1)
         if not needs_daily and prior_days:
             latest_prior_date = max(
-                ensure_utc_datetime(c.timestamp).astimezone(NY_TZ).date()
-                for c in prior_days
+                _daily_bar_session_date(c.timestamp) for c in prior_days
             )
-            # Refresh daily bars once per day if stale by > 3 calendar days (e.g. weekend gap is <=3)
-            if (ny_date - latest_prior_date).days > 3:
+            if latest_prior_date < _previous_trading_day(ny_date):
                 needs_daily = True
 
         if needs_daily:
@@ -215,33 +240,28 @@ class ORBService:
                 .order_by(Candle.timestamp.asc())
             ).all()
         )
-        if len(daily_rows) > period:
-            atr_map = compute_prior_daily_atr_from_daily_bars(daily_rows, period=period)
-            if session_date in atr_map:
-                return atr_map[session_date]
-            # If today's daily bar hasn't started yet in Capital.com daily feed,
-            # use the most recent completed ATR strictly prior to today.
-            prior_dates = [d for d in sorted(atr_map) if d <= session_date]
-            if prior_dates:
-                return atr_map[prior_dates[-1]]
-            # Fallback: compute ATR directly from all completed daily bars < session_date
-            completed_daily = [
-                b
-                for b in daily_rows
-                if ensure_utc_datetime(b.timestamp).astimezone(NY_TZ).date() < session_date
-            ]
-            if len(completed_daily) > period:
-                from app.services.indicators.atr_calculator import ATRCalculator
+        # Keep only completed daily bars strictly prior to today's NY session date,
+        # deduplicated per trading date so both Capital.com midnight-UTC DAY bars and
+        # RTH-stamped daily bars compute Wilder ATR(14) through yesterday with zero lookahead.
+        prior_by_date: Dict[date, Candle] = {}
+        for bar in daily_rows:
+            bar_date = _daily_bar_session_date(bar.timestamp)
+            if bar_date < session_date:
+                prior_by_date[bar_date] = bar
 
-                atr_series = ATRCalculator().calculate_atr_series(
-                    highs=[float(b.high) for b in completed_daily],
-                    lows=[float(b.low) for b in completed_daily],
-                    closes=[float(b.close) for b in completed_daily],
-                    period=period,
-                )
-                last_atr = atr_series[-1] if atr_series else None
-                if last_atr is not None and last_atr > 0:
-                    return float(last_atr)
+        completed_daily = [prior_by_date[d] for d in sorted(prior_by_date)]
+        if len(completed_daily) > period:
+            from app.services.indicators.atr_calculator import ATRCalculator
+
+            atr_series = ATRCalculator().calculate_atr_series(
+                highs=[float(b.high) for b in completed_daily],
+                lows=[float(b.low) for b in completed_daily],
+                closes=[float(b.close) for b in completed_daily],
+                period=period,
+            )
+            last_atr = atr_series[-1] if atr_series else None
+            if last_atr is not None and last_atr > 0:
+                return float(last_atr)
 
         if bars_5m:
             atr_map_5m = compute_prior_daily_atr(bars_5m, period=period)
@@ -526,10 +546,17 @@ class ORBService:
         if open_orb is not None:
             latest_c = db.scalars(
                 select(Candle)
-                .where(Candle.symbol == self.SYMBOL)
+                .where(Candle.symbol == self.SYMBOL, Candle.timeframe == self.TIMEFRAME)
                 .order_by(desc(Candle.timestamp))
                 .limit(1)
             ).first()
+            if latest_c is None:
+                latest_c = db.scalars(
+                    select(Candle)
+                    .where(Candle.symbol == self.SYMBOL)
+                    .order_by(desc(Candle.timestamp))
+                    .limit(1)
+                ).first()
             prices = {self.SYMBOL: float(latest_c.close)} if latest_c is not None else None
             sync_report = self.paper_service.sync_prices(
                 db=db, symbol_prices=prices, now_utc=ref
