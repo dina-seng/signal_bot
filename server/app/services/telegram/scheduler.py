@@ -169,6 +169,43 @@ def start_scanner_scheduler(
         misfire_grace_time=60,
     )
 
+    if getattr(settings, "ORB_ENABLED", True):
+        async def _scheduled_orb_job():
+            """Scheduled 5m US100 ORB data sync, entry evaluation (09:35-11:30 ET), and EOD sync."""
+            db = SessionLocal()
+            try:
+                from app.services.signals.orb_service import ORBService
+
+                orb_service = ORBService(
+                    paper_service=target_scanner.paper_service,
+                    telegram_client=target_scanner.telegram_client,
+                )
+                await orb_service.run_cycle(
+                    db=db,
+                    sync_data=True,
+                    broadcast_to_telegram=True,
+                    auto_paper_trade=settings.SCANNER_AUTO_TRADE_PAPER,
+                )
+            except Exception as e:
+                logger.error(f"US100 ORB scanner cycle failed: {e}", exc_info=True)
+            finally:
+                db.close()
+
+        _scheduler.add_job(
+            _scheduled_orb_job,
+            trigger=CronTrigger(
+                minute="*/5",
+                second=10,
+                timezone=timezone.utc,
+            ),
+            id="orb_us100_scanner",
+            name="US100 5m ORB Scanner (NY RTH 5m candle-close aligned)",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+        )
+
     _scheduler.start()
     logger.info("Scanner started — first scan at next :XX:10 candle-close boundary (UTC)")
     return _scheduler

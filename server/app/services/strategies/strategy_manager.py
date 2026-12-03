@@ -44,16 +44,19 @@ class StrategyManager:
         else:
             # Lazy imports to avoid circular dependency:
             # strategy_manager -> smc_strategy -> signals.evaluators -> signals.__init__ -> confluence_engine -> strategy_manager
+            from app.services.strategies.orb_strategy.strategy import ORBStrategy
             from app.services.strategies.smc_strategy import SMCStrategy
 
-            self.strategies = [SMCStrategy()]
+            self.strategies = [SMCStrategy(), ORBStrategy()]
         # Live SMC scanner lock: XAU/USD only; EUR/USD and USD/JPY archived.
+        # US100 is enabled separately for the promoted ORB strategy.
         self.enabled_symbols: FrozenSet[str] = frozenset(
             self._canonical(s) for s in (enabled_symbols if enabled_symbols is not None else ACTIVE_SYMBOLS)
         )
         self.disabled_symbols: FrozenSet[str] = frozenset(
             self._canonical(s) for s in (disabled_symbols if disabled_symbols is not None else ARCHIVED_FOREX_SYMBOLS)
         )
+        self.orb_symbols: FrozenSet[str] = frozenset({"US100"})
 
     @staticmethod
     def _canonical(symbol: str) -> str:
@@ -63,10 +66,16 @@ class StrategyManager:
             return str(symbol or "").strip().upper().replace("%2F", "/")
 
     def is_symbol_enabled(self, symbol: str) -> bool:
-        """Return True only when ``symbol`` is active and not archived."""
+        """Return True when ``symbol`` is active for SMC or an active ORB strategy."""
         canonical = self._canonical(symbol)
         if canonical in self.disabled_symbols:
             return False
+        if canonical in self.orb_symbols and any(
+            getattr(s, "supports_symbol", lambda _sym: True)(canonical)
+            and "ORB" in s.name.upper()
+            for s in self.strategies
+        ):
+            return True
         if self.enabled_symbols and canonical not in self.enabled_symbols:
             return False
         return True
@@ -120,6 +129,9 @@ class StrategyManager:
                 current_htf_trend = "RANGING"
 
         for strategy in self.strategies:
+            supports_fn = getattr(strategy, "supports_symbol", None)
+            if callable(supports_fn) and not supports_fn(symbol):
+                continue
             try:
                 call_kwargs = dict(kwargs)
                 call_kwargs["htf_trend"] = current_htf_trend

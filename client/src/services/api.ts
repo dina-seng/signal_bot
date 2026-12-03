@@ -17,7 +17,7 @@
 
 import { API_BASE_PATH } from '../config/sameOrigin';
 import { clearAuthToken, getAuthToken } from './authToken';
-import type { OrbShadowSignalsResponse } from '../types';
+import type { OrbPaperPerformanceResponse } from '../types';
 
 // Same-origin only. Netlify (prod) and Vite (dev) proxy /api/* to the backend.
 // Auth travels in a Bearer header, so no cookies or credentialed fetches.
@@ -766,14 +766,9 @@ export const quantViewApi = {
     }
   },
 
-  // 25. US100 ORB Shadow Signals & Cached 5m Candles (Strictly read-only)
-  async getOrbShadowSignals(): Promise<{ data: OrbShadowSignalsResponse; durationMs: number }> {
-    console.log('[API] GET /api/v1/orb-shadow/signals');
-    return fetchWithTiming<OrbShadowSignalsResponse>(`${API_BASE}/orb-shadow/signals`);
-  },
-
-  async getOrbShadowCandles(limit = 120): Promise<{ data: BackendCandle[]; durationMs: number }> {
-    console.log(`[API] GET /api/v1/orb-shadow/candles?limit=${limit}`);
-    return fetchWithTiming<BackendCandle[]>(`${API_BASE}/orb-shadow/candles?limit=${limit}`);
+  // 25. US100 ORB Live Paper Performance (from paper_trades DB)
+  async getOrbPaperPerformance(limit = 50): Promise<{ data: OrbPaperPerformanceResponse; durationMs: number }> {
+    console.log('[API] GET /api/v1/paper/orb/performance');
+    return fetchWithTiming<OrbPaperPerformanceResponse>(`${API_BASE}/paper/orb/performance?limit=${limit}`);
   },
 };

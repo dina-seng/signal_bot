@@ -9,15 +9,15 @@ import {
   CheckCircle,
   AlertOctagon,
   Award,
-  Shield,
+  Activity,
 } from 'lucide-react';
-import { Position, ClosedTrade, OrbShadowSignal } from '../types';
+import { Position, ClosedTrade, OrbPaperTrade } from '../types';
 import { formatPrice, formatPnL } from '../utils/formatters';
 
 interface ActivePositionsTableProps {
   positions: Position[];
   closedTrades?: ClosedTrade[];
-  orbShadowSignals?: OrbShadowSignal[];
+  orbPaperTrades?: OrbPaperTrade[];
   isLoading?: boolean;
   onClosePosition: (id: string, symbol: string) => void;
 }
@@ -25,11 +25,11 @@ interface ActivePositionsTableProps {
 export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
   positions,
   closedTrades = [],
-  orbShadowSignals = [],
+  orbPaperTrades = [],
   isLoading = false,
   onClosePosition,
 }) => {
-  const [activeTab, setActiveTab] = useState<'open' | 'closed' | 'orb_shadow'>('open');
+  const [activeTab, setActiveTab] = useState<'open' | 'closed' | 'orb_paper'>('open');
 
   const totalFloatingPnl = positions.reduce((acc, p) => acc + (p.pnl || 0), 0);
   const totalFloatingPnlFormatted = formatPnL(totalFloatingPnl);
@@ -72,18 +72,15 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
               <span>History ({closedTrades.length})</span>
             </button>
             <button
-              onClick={() => setActiveTab('orb_shadow')}
+              onClick={() => setActiveTab('orb_paper')}
               className={`min-h-[44px] md:min-h-0 px-2.5 py-1 rounded text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                activeTab === 'orb_shadow'
+                activeTab === 'orb_paper'
                   ? 'bg-[#161922] text-blue-300 border border-blue-500/40'
                   : 'text-slate-500 hover:text-blue-300'
               }`}
             >
-              <Shield className="w-3 h-3 text-blue-400" />
-              <span>US100 ORB ({orbShadowSignals.length})</span>
-              <span className="px-1 py-0.2 rounded bg-blue-500/15 text-blue-300 border border-blue-400/30 text-[9px]">
-                SHADOW
-              </span>
+              <Activity className="w-3 h-3 text-blue-400" />
+              <span>US100 ORB ({orbPaperTrades.length})</span>
             </button>
           </div>
         </div>
@@ -97,12 +94,12 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
                 {totalFloatingPnlFormatted.formatted}
               </span>
             </div>
-          ) : activeTab === 'orb_shadow' ? (
+          ) : activeTab === 'orb_paper' ? (
             <div className="px-2.5 py-1 rounded bg-blue-950/30 border border-blue-500/30 flex items-center gap-2">
-              <span className="text-[10px] text-blue-300 uppercase">Shadow Net R:</span>
+              <span className="text-[10px] text-blue-300 uppercase">ORB Net R:</span>
               <span className="font-bold text-blue-200">
-                {orbShadowSignals.reduce((acc, s) => acc + s.R, 0) >= 0 ? '+' : ''}
-                {orbShadowSignals.reduce((acc, s) => acc + s.R, 0).toFixed(2)} R
+                {orbPaperTrades.filter((t) => t.status === 'CLOSED').reduce((acc, s) => acc + s.R, 0) >= 0 ? '+' : ''}
+                {orbPaperTrades.filter((t) => t.status === 'CLOSED').reduce((acc, s) => acc + s.R, 0).toFixed(2)} R
               </span>
             </div>
           ) : (
@@ -207,7 +204,9 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
 
                       {/* TP */}
                       <td className="py-2.5 px-3.5 text-right text-[#00e676]">
-                        {formatPrice(pos.symbol, pos.takeProfit)}
+                        {pos.symbol === 'US100' && (!pos.takeProfit || pos.takeProfit <= 0)
+                          ? 'EOD 15:55 ET'
+                          : formatPrice(pos.symbol, pos.takeProfit)}
                       </td>
 
                       {/* P&L */}
@@ -239,69 +238,77 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
               )}
             </tbody>
           </table>
-        ) : activeTab === 'orb_shadow' ? (
-          /* US100 ORB SHADOW LOG TABLE (READ-ONLY) */
+        ) : activeTab === 'orb_paper' ? (
+          /* US100 ORB LIVE PAPER TRADES TABLE (from paper_trades DB) */
           <table className="w-full min-w-[640px] text-left text-xs">
             <thead className="bg-[#0c0d12] text-slate-500 uppercase text-[10px] tracking-wider border-b border-blue-500/20">
               <tr>
-                <th scope="col" className="py-2.5 px-3.5">Instrument</th>
-                <th scope="col" className="py-2.5 px-3.5">Date</th>
+                <th scope="col" className="py-2.5 px-3.5">ID / Date</th>
                 <th scope="col" className="py-2.5 px-3.5">Side</th>
+                <th scope="col" className="hidden md:table-cell py-2.5 px-3.5 text-right">Size</th>
                 <th scope="col" className="py-2.5 px-3.5 text-right">Entry</th>
-                <th scope="col" className="py-2.5 px-3.5 text-right">Exit</th>
+                <th scope="col" className="py-2.5 px-3.5 text-right">Exit / Mark</th>
+                <th scope="col" className="py-2.5 px-3.5 text-right">SL (10% ATR)</th>
+                <th scope="col" className="py-2.5 px-3.5 text-right">P&amp;L ($)</th>
                 <th scope="col" className="py-2.5 px-3.5 text-right">Net R</th>
-                <th scope="col" className="py-2.5 px-3.5 text-center">Exit Reason</th>
-                <th scope="col" className="py-2.5 px-3.5 text-right">Mode</th>
+                <th scope="col" className="py-2.5 px-3.5 text-center">Exit / Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1d2230]/60 text-[11px]">
-              {orbShadowSignals.length === 0 ? (
+              {orbPaperTrades.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-blue-300/80 italic text-xs">
-                    No US100 ORB shadow trades logged after pre-registration (2026-12-03) yet.
+                  <td colSpan={9} className="py-8 text-center text-slate-400 italic text-xs">
+                    No US100 5m ORB paper trades recorded yet. Live NY RTH scanner runs 09:35&ndash;11:30 ET.
                   </td>
                 </tr>
               ) : (
-                orbShadowSignals.map((sig) => {
-                  const isBuy = sig.side === 'BUY';
+                orbPaperTrades.map((trade) => {
+                  const isBuy = trade.side === 'BUY';
+                  const isOpen = trade.status === 'OPEN' || trade.status === 'PARTIALLY_CLOSED';
+                  const pnlValue = isOpen ? trade.unrealized_pnl : trade.realized_pnl;
+                  const pnlMeta = formatPnL(pnlValue);
                   return (
-                    <tr key={sig.id} className="hover:bg-blue-950/20 transition-colors">
+                    <tr key={trade.id} className="hover:bg-blue-950/20 transition-colors">
                       <td className="py-2.5 px-3.5 whitespace-nowrap">
-                        <span className="font-bold text-blue-200">{sig.symbol}</span>
-                        <span className="ml-2 px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-400/30 text-[9px] font-bold">
-                          SHADOW
-                        </span>
+                        <span className="text-slate-500 text-[10px] mr-1.5">#{trade.id}</span>
+                        <span className="font-bold text-blue-200">{trade.symbol}</span>
+                        <span className="ml-2 text-slate-400">{trade.date}</span>
                       </td>
-                      <td className="py-2.5 px-3.5 text-slate-300 whitespace-nowrap">{sig.date}</td>
                       <td className="py-2.5 px-3.5 whitespace-nowrap">
                         <span
                           className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${
                             isBuy
-                              ? 'bg-blue-500/15 text-blue-300 border-blue-400/30'
-                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                              ? 'bg-[#00e676]/10 text-[#00e676] border-[#00e676]/30'
+                              : 'bg-[#ff3366]/10 text-[#ff3366] border-[#ff3366]/30'
                           }`}
                         >
-                          {sig.side}
+                          {trade.side}
                         </span>
                       </td>
+                      <td className="hidden md:table-cell py-2.5 px-3.5 text-right text-slate-300">
+                        {trade.size.toFixed(2)}
+                      </td>
                       <td className="py-2.5 px-3.5 text-right text-slate-300">
-                        {formatPrice(sig.symbol, sig.entry)}
+                        {formatPrice(trade.symbol, trade.entry)}
                       </td>
                       <td className="py-2.5 px-3.5 text-right font-bold text-slate-200">
-                        {formatPrice(sig.symbol, sig.exit)}
+                        {formatPrice(trade.symbol, isOpen ? trade.current_price : trade.exit)}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-right text-[#ff3366]">
+                        {formatPrice(trade.symbol, trade.stop_loss)}
                       </td>
                       <td className="py-2.5 px-3.5 text-right whitespace-nowrap font-bold">
-                        <span className={sig.R >= 0 ? 'text-blue-300' : 'text-rose-400'}>
-                          {sig.R >= 0 ? '+' : ''}{sig.R.toFixed(2)} R
+                        <span className={pnlMeta.colorClass}>{pnlMeta.formatted}</span>
+                      </td>
+                      <td className="py-2.5 px-3.5 text-right whitespace-nowrap font-bold">
+                        <span className={trade.R >= 0 ? 'text-blue-300' : 'text-rose-400'}>
+                          {trade.R >= 0 ? '+' : ''}{trade.R.toFixed(2)} R
                         </span>
                       </td>
                       <td className="py-2.5 px-3.5 text-center whitespace-nowrap">
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-medium border bg-[#161922] text-blue-200 border-blue-500/30">
-                          {sig.exit_reason}
+                          {trade.exit_reason}
                         </span>
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right text-[10px] text-blue-400">
-                        NO LIVE EXEC
                       </td>
                     </tr>
                   );

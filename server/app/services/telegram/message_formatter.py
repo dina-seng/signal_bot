@@ -104,8 +104,10 @@ def format_signal(
         dir_badge = f"⚪ <b>{escape_html(dir_str)}</b>"
 
     # 2. Strategy & Header
+    is_orb = sym == "US100" or "ORB" in str(strategy_label).upper()
+    header_prefix = "[US100 ORB] " if is_orb else ""
     lines = [
-        f"⚡ <b>NEW SIGNAL: {escape_html(strategy_label)}</b> ⚡",
+        f"⚡ <b>{header_prefix}NEW SIGNAL: {escape_html(strategy_label)}</b> ⚡",
         "━━━━━━━━━━━━━━━━━━━━",
         f"📊 <b>Instrument:</b> <code>{escape_html(sym)}</code>",
         f"⏱ <b>Timeframe:</b> <code>{escape_html(tf)}</code>",
@@ -373,6 +375,17 @@ class TelegramMessageFormatter:
         direction = getattr(trade.direction, "value", trade.direction)
         symbol = str(trade.symbol)
         lot = float(trade.initial_position_size)
+        is_orb = (
+            symbol.strip().upper() == "US100"
+            or getattr(trade, "broker_profile", None) == "capital_com_us100"
+        )
+        if is_orb:
+            return (
+                f"🤖 <b>[US100 ORB] AUTO-EXECUTED:</b> {escape_html(direction)} {escape_html(symbol)} "
+                f"@ {cls.format_price(trade.entry_price, symbol)} "
+                f"| SL: {cls.format_price(trade.stop_loss, symbol)} (10% ATR) "
+                f"| TP: EOD 15:55 ET | Lot: {lot:.2f}"
+            )
         rr = f"{float(settings.MIN_RR_TP1):g}"
         return (
             f"🤖 AUTO-EXECUTED: {escape_html(direction)} {escape_html(symbol)} "
@@ -562,7 +575,8 @@ class TelegramMessageFormatter:
         timestamp: Optional[datetime] = None,
     ) -> str:
         """Format Stop Loss / Break-Even lifecycle notification."""
-        tag = "⚡ <b>BREAK-EVEN STOP TRIGGERED</b>" if is_be else "🛑 <b>STOP LOSS HIT</b>"
+        prefix = "[US100 ORB] " if str(symbol or "").strip().upper() == "US100" else ""
+        tag = f"⚡ <b>{prefix}BREAK-EVEN STOP TRIGGERED</b>" if is_be else f"🛑 <b>{prefix}STOP LOSS HIT</b>"
         pnl_str = f"${loss_pnl:,.2f}" if loss_pnl >= 0 else f"-${abs(loss_pnl):,.2f}"
         sym = escape_html(symbol)
         formatted_price = format_price(price, symbol)
@@ -580,6 +594,41 @@ class TelegramMessageFormatter:
             f"📍 <b>Exit Price:</b> <code>{formatted_price}</code>\n"
             f"💵 <b>Realized PnL:</b> <code>{pnl_str}</code>{r_str}\n"
             f"🛡 <b>Capital Protected:</b> <code>Position closed{lots_str} per strict risk rules.</code>\n"
+            f"🕒 <code>{ts_str}</code>"
+        )
+
+    @classmethod
+    def format_orb_eod_exit(
+        cls,
+        symbol: str,
+        price: float,
+        total_pnl: float,
+        return_r: float,
+        closed_lots: Optional[float] = None,
+        timestamp: Optional[datetime] = None,
+    ) -> str:
+        """Format [US100 ORB] 15:55 ET End-of-Day forced liquidation alert."""
+        sym = escape_html(symbol)
+        formatted_price = format_price(price, symbol)
+        pnl_str = (
+            f"+${abs(total_pnl):,.2f}" if total_pnl >= 0
+            else f"-${abs(total_pnl):,.2f}"
+        )
+        r_str = f"{return_r:+.2f}R"
+        lots_str = f" ({closed_lots:.2f} lots)" if closed_lots is not None else ""
+        ts_str = (
+            timestamp.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            if timestamp
+            else "N/A"
+        )
+        return (
+            f"🕒 <b>[US100 ORB] EOD LIQUIDATION (15:55 ET)</b> 🕒\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"📊 <b>Instrument:</b> <code>{sym}</code>\n"
+            f"💰 <b>Exit Price:</b> <code>{formatted_price}</code>\n"
+            f"💵 <b>Realized PnL:</b> <code>{pnl_str}</code>\n"
+            f"📈 <b>R-Multiple:</b> <code>{r_str}</code>\n"
+            f"🏁 <b>Status:</b> <code>Session EOD exit completed{lots_str}.</code>\n"
             f"🕒 <code>{ts_str}</code>"
         )
 

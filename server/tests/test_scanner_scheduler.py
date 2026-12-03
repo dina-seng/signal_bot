@@ -161,7 +161,11 @@ async def test_prevent_duplicate_scheduler_instances():
     sched2 = start_scanner_scheduler(mock_scanner)
 
     assert sched1 is sched2
-    assert len(sched1.get_jobs()) == 1
+    expected_jobs = 2 if getattr(settings, "ORB_ENABLED", True) else 1
+    assert len(sched1.get_jobs()) == expected_jobs
+    assert sched1.get_job("automated_market_scanner") is not None
+    if getattr(settings, "ORB_ENABLED", True):
+        assert sched1.get_job("orb_us100_scanner") is not None
 
     stop_scanner_scheduler()
 

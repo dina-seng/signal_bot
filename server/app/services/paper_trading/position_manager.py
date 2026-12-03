@@ -2,10 +2,11 @@
 
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, time as dt_time, timezone
 from decimal import Decimal
 from functools import wraps
 from typing import Dict, List, Optional, Set
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
 
@@ -17,10 +18,13 @@ from app.models.signal import Signal
 from app.schemas.paper_trading import PositionSyncReport
 from app.schemas.signal import SignalDirection
 from app.services.market_data.cache import derived_cache
+from app.services.market_data.freshness import ensure_utc_datetime
 from app.services.paper_trading.account_manager import VirtualAccountManager
-from app.services.paper_trading.broker_spec import get_broker_spec
+from app.services.paper_trading.broker_spec import BrokerSpec, get_broker_spec
 from app.services.signals import RiskEngine
 from app.services.signals.lifecycle import mark_signal_closed
+
+NY_TZ = ZoneInfo("America/New_York")
 
 
 # In-process guard: scanner, REST closes and the fast monitor must never apply
@@ -63,6 +67,56 @@ class PaperPositionManager:
         self.account_manager = account_manager or VirtualAccountManager()
         self.risk_engine = risk_engine or RiskEngine()
         self.broker_spec = get_broker_spec(settings.BROKER_SPEC)
+
+    def _spec_for_trade(self, trade: PaperTrade) -> BrokerSpec:
+        """Resolve the BrokerSpec for a trade (US100 ORB vs Gold SMC)."""
+        profile = getattr(trade, "broker_profile", None)
+        if profile:
+            try:
+                return get_broker_spec(profile)
+            except ValueError:
+                pass
+        if str(getattr(trade, "symbol", "") or "").strip().upper() == "US100":
+            return get_broker_spec(symbol="US100")
+        return self.broker_spec
+
+    @staticmethod
+    def _is_orb_trade(trade: PaperTrade) -> bool:
+        sym = str(getattr(trade, "symbol", "") or "").strip().upper()
+        profile = str(getattr(trade, "broker_profile", "") or "").strip().lower()
+        return sym == "US100" or profile == "capital_com_us100"
+
+    @classmethod
+    def _is_orb_eod_due(cls, trade: PaperTrade, now_utc: datetime) -> bool:
+        """True when an open US100 ORB position has reached the 15:55 ET EOD exit."""
+        if not cls._is_orb_trade(trade):
+            return False
+        ref_utc = ensure_utc_datetime(now_utc) or datetime.now(timezone.utc)
+        now_ny = ref_utc.astimezone(NY_TZ)
+
+        opened_utc = ensure_utc_datetime(getattr(trade, "opened_at", None))
+        if opened_utc is not None:
+            opened_ny = opened_utc.astimezone(NY_TZ)
+            if now_ny.date() > opened_ny.date():
+                return True
+
+        exit_h = int(getattr(settings, "ORB_EOD_EXIT_HOUR_ET", 15))
+        exit_m = int(getattr(settings, "ORB_EOD_EXIT_MINUTE_ET", 55))
+        eod_t = dt_time(exit_h, exit_m)
+        try:
+            from orb_us100.calendar import get_session_schedule
+
+            sched = get_session_schedule(now_ny.date())
+            if sched.is_early_close and sched.close_et is not None:
+                early_eod = dt_time(
+                    max(0, sched.close_et.hour - (1 if sched.close_et.minute < 5 else 0)),
+                    (sched.close_et.minute - 5) % 60,
+                )
+                eod_t = min(eod_t, early_eod)
+        except ImportError:
+            pass
+
+        return (now_ny.hour, now_ny.minute) >= (eod_t.hour, eod_t.minute)
 
     def modify_position(
         self,
@@ -111,10 +165,9 @@ class PaperPositionManager:
         if not account:
             raise ValueError(f"Virtual account #{trade.account_id} not found.")
 
-        # Resolve exit price
-        # Exness XAU/USD contract = 100 oz (broker spec). PnL is computed
-        # directly as (exit - entry) * contract_size * lots.
-        contract_size = float(self.broker_spec.contract_size)
+        # Resolve exit price and contract size per trade profile
+        spec = self._spec_for_trade(trade)
+        contract_size = float(spec.contract_size)
         if current_price is None:
             stmt = select(Candle).where(Candle.symbol == trade.symbol).order_by(desc(Candle.timestamp)).limit(1)
             c = db.scalars(stmt).first()
@@ -124,12 +177,12 @@ class PaperPositionManager:
         close_ratio = max(0.01, min(1.0, close_ratio))
         # Floor onto the broker volume grid; never create an invalid partial lot.
         close_lots = float(
-            self.broker_spec.floor_lots(
+            spec.floor_lots(
                 Decimal(str(trade.remaining_position_size * close_ratio))
             )
         )
         close_lots = max(
-            float(self.broker_spec.min_lot),
+            float(spec.min_lot),
             min(trade.remaining_position_size, close_lots),
         )
         new_rem_lots = round(trade.remaining_position_size - close_lots, 2)
@@ -157,10 +210,12 @@ class PaperPositionManager:
             trade.closed_at = now
             trade.margin_used = 0.0
             trade.unrealized_pnl = 0.0
-            # Return R-multiple — $10 risk for a 10-point stop at 0.01 lots.
-            initial_risk_usd = max(
-                1.0,
-                abs(trade.entry_price - trade.stop_loss) * contract_size * trade.initial_position_size,
+            # Return R-multiple — exact risk for US100 ORB; $1.0 floor preserved for Gold SMC.
+            raw_risk_usd = abs(trade.entry_price - trade.stop_loss) * contract_size * trade.initial_position_size
+            initial_risk_usd = (
+                raw_risk_usd
+                if (self._is_orb_trade(trade) and raw_risk_usd > 0)
+                else max(1.0, raw_risk_usd)
             )
             trade.return_r = round(trade.realized_pnl / initial_risk_usd, 2)
 
@@ -228,9 +283,10 @@ class PaperPositionManager:
         self,
         db: Session,
         symbol_prices: Optional[Dict[str, float]] = None,
+        now_utc: Optional[datetime] = None,
     ) -> PositionSyncReport:
         """Synchronize open and pending positions against latest market prices."""
-        now = datetime.now(timezone.utc)
+        now = ensure_utc_datetime(now_utc) or datetime.now(timezone.utc)
         events: List[str] = []
         updated_count = 0
         tp1_count = 0
@@ -277,7 +333,10 @@ class PaperPositionManager:
         for t in trades:
             price = prices.get(t.symbol, t.current_price)
             pip_size = self.risk_engine.get_pip_size(t.symbol)
-            contract_size = float(self.broker_spec.contract_size)  # Exness XAU/USD = 100
+            spec = self._spec_for_trade(t)
+            contract_size = float(spec.contract_size)
+            is_orb = self._is_orb_trade(t)
+            has_tp = not is_orb and t.take_profit_1 is not None and float(t.take_profit_1) > 0
             account = db.get(VirtualAccount, t.account_id)
 
             # -------------------------------------------------------------
@@ -332,8 +391,14 @@ class PaperPositionManager:
                     events.append(f"Position #{t.id} ({t.symbol}) hit {exit_reason} @ {t.stop_loss:.5f}")
                     continue
 
+                # 1b. ORB 15:55 ET EOD Time Exit
+                elif is_orb and self._is_orb_eod_due(t, now):
+                    self.close_position(db, t.id, current_price=price, close_ratio=1.0, exit_reason="EOD_EXIT")
+                    events.append(f"Position #{t.id} ({t.symbol}) closed at EOD_EXIT (15:55 ET) @ {price:.2f}")
+                    continue
+
                 # 2. Take Profit 2 Check
-                elif t.take_profit_2 and price >= t.take_profit_2:
+                elif has_tp and t.take_profit_2 and price >= t.take_profit_2:
                     self.close_position(db, t.id, current_price=t.take_profit_2, close_ratio=1.0, exit_reason="TP2_HIT")
                     tp2_count += 1
                     events.append(f"Position #{t.id} ({t.symbol}) hit TP2 @ {t.take_profit_2:.5f}")
@@ -341,15 +406,16 @@ class PaperPositionManager:
 
                 # 3a. TP2 absent -> documented fallback: full exit at TP1.
                 #     Keeps positions with only one target managed; no invalid partial lots.
-                elif t.take_profit_1 and not t.take_profit_2 and price >= t.take_profit_1:
+                elif has_tp and t.take_profit_1 and not t.take_profit_2 and price >= t.take_profit_1:
                     self.close_position(db, t.id, current_price=t.take_profit_1, close_ratio=1.0, exit_reason="TP1_FULL_EXIT")
                     tp1_count += 1
                     events.append(f"Position #{t.id} ({t.symbol}) hit TP1 (no TP2 set): full exit.")
 
                 # 3b. Take Profit 1 Check (Partial close 50% + Move SL to BE)
                 elif (
-                    settings.PARTIAL_CLOSE_AT_TP1
-                    and t.remaining_position_size > float(self.broker_spec.min_lot) + 1e-9
+                    has_tp
+                    and settings.PARTIAL_CLOSE_AT_TP1
+                    and t.remaining_position_size > float(spec.min_lot) + 1e-9
                     and price >= t.take_profit_1
                     and not t.tp1_hit
                 ):
@@ -376,23 +442,30 @@ class PaperPositionManager:
                     events.append(f"Position #{t.id} ({t.symbol}) hit {exit_reason} @ {t.stop_loss:.5f}")
                     continue
 
+                # 1b. ORB 15:55 ET EOD Time Exit
+                elif is_orb and self._is_orb_eod_due(t, now):
+                    self.close_position(db, t.id, current_price=price, close_ratio=1.0, exit_reason="EOD_EXIT")
+                    events.append(f"Position #{t.id} ({t.symbol}) closed at EOD_EXIT (15:55 ET) @ {price:.2f}")
+                    continue
+
                 # 2. Take Profit 2 Check
-                elif t.take_profit_2 and price <= t.take_profit_2:
+                elif has_tp and t.take_profit_2 and price <= t.take_profit_2:
                     self.close_position(db, t.id, current_price=t.take_profit_2, close_ratio=1.0, exit_reason="TP2_HIT")
                     tp2_count += 1
                     events.append(f"Position #{t.id} ({t.symbol}) hit TP2 @ {t.take_profit_2:.5f}")
                     continue
 
                 # 3a. TP2 absent -> documented fallback: full exit at TP1.
-                elif t.take_profit_1 and not t.take_profit_2 and price <= t.take_profit_1:
+                elif has_tp and t.take_profit_1 and not t.take_profit_2 and price <= t.take_profit_1:
                     self.close_position(db, t.id, current_price=t.take_profit_1, close_ratio=1.0, exit_reason="TP1_FULL_EXIT")
                     tp1_count += 1
                     events.append(f"Position #{t.id} ({t.symbol}) hit TP1 (no TP2 set): full exit.")
 
                 # 3b. Take Profit 1 Check
                 elif (
-                    settings.PARTIAL_CLOSE_AT_TP1
-                    and t.remaining_position_size > float(self.broker_spec.min_lot) + 1e-9
+                    has_tp
+                    and settings.PARTIAL_CLOSE_AT_TP1
+                    and t.remaining_position_size > float(spec.min_lot) + 1e-9
                     and price <= t.take_profit_1
                     and not t.tp1_hit
                 ):
