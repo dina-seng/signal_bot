@@ -201,7 +201,7 @@ def test_alembic_orb_shadow_migration_upgrade_and_downgrade(tmp_path):
 
 
 def test_shadow_runner_writes_db_without_csv_in_render_mode(monkeypatch, test_db_session):
-    import research.run_orb_us100_shadow as runner
+    import research.archive.run_orb_us100_shadow as runner
 
     all_prices: List[Dict[str, Any]] = []
     cur = date(2026, 11, 10)
@@ -455,3 +455,11 @@ def test_orb_shadow_api_reads_signals_and_candles_from_db(client, test_db_sessio
     assert candles[-1]["timestamp"] == "2026-12-04T15:40:00Z"
     assert candles[0]["open"] == 20010.0
     assert candles[-1]["volume"] == 64.0
+
+
+def test_legacy_shadow_script_fails_fast_when_launched_as_web_service(monkeypatch):
+    import research.archive.run_orb_us100_shadow as runner
+
+    monkeypatch.setenv("PORT", "10000")
+    with pytest.raises(SystemExit, match="use cron"):
+        runner.main()

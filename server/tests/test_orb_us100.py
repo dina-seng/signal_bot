@@ -493,7 +493,7 @@ def test_preregistered_config_loads_exact_locked_parameters():
 
 
 def test_shadow_runner_appends_only_after_preregistered_date_idempotently(tmp_path, test_db_session):
-    from research.run_orb_us100_shadow import SHADOW_LOG_COLUMNS, run_shadow_once
+    from research.archive.run_orb_us100_shadow import SHADOW_LOG_COLUMNS, run_shadow_once
 
     # Build 15 prior warmup days (before 2026-12-03) + 1 day ON 2026-12-03 (must be excluded)
     # + 1 completed day AFTER 2026-12-03 (2026-12-04, must be included).
@@ -574,7 +574,7 @@ def test_shadow_runner_appends_only_after_preregistered_date_idempotently(tmp_pa
 def test_shadow_runner_dispatches_telegram_alert_via_existing_client(tmp_path, test_db_session):
     from app.services.telegram.client import MockTelegramClient
     from orb_us100.telegram_alert import SHADOW_FOOTER
-    from research.run_orb_us100_shadow import run_shadow_once
+    from research.archive.run_orb_us100_shadow import run_shadow_once
 
     frames = []
     cur = date(2026, 11, 10)

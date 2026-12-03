@@ -1,4 +1,9 @@
-"""DB-backed shadow-tracking runner for the pre-registered US100 N=5 ORB strategy.
+"""[LEGACY / ARCHIVED] DB-backed shadow-tracking runner for the pre-registered US100 N=5 ORB strategy.
+
+DEPRECATED FOR LIVE DEPLOYMENT: US100 5m ORB has been promoted to live Paper Trading
+inside ``trade-api``'s APScheduler (``app.services.signals.orb_service.ORBService``).
+This standalone one-shot script is archived under ``server/research/archive/`` and
+must ONLY be invoked as a Cron job / CLI script, never as a Render Web Service.
 
 Log-only + Shadow Telegram alert harness (Render Cron & DB-backed):
 - Reads frozen parameters strictly from ``server/orb_us100/preregistered_config.yaml``
@@ -15,6 +20,7 @@ Log-only + Shadow Telegram alert harness (Render Cron & DB-backed):
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -24,7 +30,7 @@ import pandas as pd
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-SERVER_ROOT = Path(__file__).resolve().parents[1]
+SERVER_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = SERVER_ROOT.parent
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
@@ -587,6 +593,8 @@ def run_shadow_once(
 
 
 def main() -> None:
+    if os.getenv("PORT") or os.getenv("RENDER_SERVICE_TYPE") == "web":
+        raise SystemExit("ERROR: Legacy ORB shadow script cannot run as a web service (use cron, or rely on trade-api APScheduler).")
     parser = argparse.ArgumentParser(
         description="Run pre-registered US100 ORB shadow tracker (frozen YAML config only)."
     )
