@@ -2,9 +2,11 @@
 
 import logging
 from typing import Annotated, Dict, List, Optional
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 import json
+
+from app.core.capital_config import validate_capital_startup_config
 
 # Centralized single source of truth for active traded instruments.
 # EUR/USD and USD/JPY failed multi-asset Track 1 validation (negative/flat
@@ -232,10 +234,15 @@ class Settings(BaseSettings):
     ALPACA_API_KEY: Optional[str] = None
     ALPACA_SECRET_KEY: Optional[str] = None
     ALPACA_BASE_URL: Optional[str] = None
+    CAPITAL_COM_ENV: Optional[str] = None
+    CAP_ENV: Optional[str] = None
     CAPITAL_COM_API_KEY: Optional[str] = None
+    CAP_API_KEY: Optional[str] = None
     CAPITAL_COM_EMAIL: Optional[str] = None
+    CAP_IDENTIFIER: Optional[str] = None
     CAPITAL_COM_PASSWORD: Optional[str] = None
-    CAPITAL_COM_BASE_URL: str = "https://api-capital.backend-capital.com"
+    CAP_API_PASSWORD: Optional[str] = None
+    CAPITAL_COM_BASE_URL: Optional[str] = None
 
     @property
     def TWELVEDATA_API_KEY(self) -> Optional[str]:
@@ -361,6 +368,22 @@ class Settings(BaseSettings):
             if compact in active_compact and active_compact[compact] not in filtered:
                 filtered.append(active_compact[compact])
         return filtered if filtered else list(ACTIVE_SYMBOLS)
+
+    @model_validator(mode="after")
+    def validate_capital_com_configuration(self):
+        """Fail fast on conflicting Capital.com env vars or base URLs."""
+        validate_capital_startup_config(
+            capital_com_env=self.CAPITAL_COM_ENV,
+            cap_env=self.CAP_ENV,
+            base_url=self.CAPITAL_COM_BASE_URL,
+            capital_api_key=self.CAPITAL_COM_API_KEY,
+            cap_api_key=self.CAP_API_KEY,
+            capital_email=self.CAPITAL_COM_EMAIL,
+            cap_identifier=self.CAP_IDENTIFIER,
+            capital_password=self.CAPITAL_COM_PASSWORD,
+            cap_password=self.CAP_API_PASSWORD,
+        )
+        return self
 
 
 settings = Settings()

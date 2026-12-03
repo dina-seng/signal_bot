@@ -12,6 +12,7 @@ from app.models.backtest import BacktestRun, BacktestTrade
 from app.models.paper import VirtualAccount, PaperTrade, AccountTransaction
 from app.models.api_usage import ApiUsage
 from app.models.user import User, LoginToken
+from app.models.orb_shadow import OrbShadowBar, OrbShadowTrade
 
 __all__ = [
     "Base",
@@ -32,4 +33,6 @@ __all__ = [
     "ApiUsage",
     "User",
     "LoginToken",
+    "OrbShadowBar",
+    "OrbShadowTrade",
 ]

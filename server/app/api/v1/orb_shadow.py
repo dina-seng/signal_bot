@@ -1,31 +1,41 @@
-"""Read-only API endpoints exposing US100 ORB shadow log & cached bars.
+"""Read-only API endpoints exposing US100 ORB shadow trades & bars from the database.
 
-Strictly file-backed and read-only: never reads or writes live trading DB tables.
+Strictly isolated to ``orb_shadow_trades`` and ``orb_shadow_bars``:
+never reads or writes SMC live/paper trading tables.
 """
 
 from __future__ import annotations
 
-import csv
 import math
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import yaml
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.models.orb_shadow import OrbShadowBar, OrbShadowTrade
 
 router = APIRouter(prefix="/orb-shadow", tags=["US100 ORB Shadow"])
 
 SERVER_ROOT = Path(__file__).resolve().parents[3]
-REPO_ROOT = SERVER_ROOT.parent
-SHADOW_LOG_PATH = REPO_ROOT / "reports" / "orb_us100_shadow_log.csv"
 PREREG_CONFIG_PATH = SERVER_ROOT / "orb_us100" / "preregistered_config.yaml"
-M5_CACHE_PATH = REPO_ROOT / "data" / "cache" / "us100_minute_5.csv"
+
+
+def _format_utc_iso(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    utc_dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _load_prereg_meta() -> Dict[str, Any]:
     defaults: Dict[str, Any] = {
         "preregistered_date": "2026-12-03",
         "epic": "US100",
+        "resolution": "MINUTE_5",
         "or_minutes": 5,
         "target_R": 3.0,
         "stop_type": "range_opposite",
@@ -38,6 +48,7 @@ def _load_prereg_meta() -> Dict[str, Any]:
         return {
             "preregistered_date": str(raw.get("preregistered_date", "2026-12-03")),
             "epic": str(raw.get("epic", "US100")),
+            "resolution": str(raw.get("resolution", "MINUTE_5")),
             "or_minutes": int(strat.get("or_minutes", 5)),
             "target_R": strat.get("target_R", 3.0),
             "stop_type": str(strat.get("stop_type", "range_opposite")),
@@ -47,42 +58,45 @@ def _load_prereg_meta() -> Dict[str, Any]:
 
 
 @router.get("/signals")
-def get_orb_shadow_signals() -> Dict[str, Any]:
-    """Return read-only US100 ORB shadow trades from reports/orb_us100_shadow_log.csv."""
+def get_orb_shadow_signals(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Return read-only US100 ORB shadow trades from ``orb_shadow_trades``."""
     meta = _load_prereg_meta()
+    epic = meta["epic"]
+
+    rows = (
+        db.query(OrbShadowTrade)
+        .filter(OrbShadowTrade.epic == epic)
+        .order_by(
+            OrbShadowTrade.session_date.desc(),
+            OrbShadowTrade.trade_num_in_day.desc(),
+        )
+        .all()
+    )
+
     signals: List[Dict[str, Any]] = []
-
-    if SHADOW_LOG_PATH.exists():
-        with SHADOW_LOG_PATH.open("r", encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
-            for idx, row in enumerate(reader):
-                try:
-                    entry_val = float(row["entry"])
-                    exit_val = float(row["exit"])
-                    r_val = float(row["R"])
-                except (KeyError, TypeError, ValueError):
-                    continue
-                date_str = str(row.get("date", "")).strip()
-                side_str = str(row.get("side", "")).strip().upper()
-                exit_reason = str(row.get("exit_reason", "")).strip()
-                signals.append(
-                    {
-                        "id": f"ORB-US100-{date_str}-{idx}",
-                        "symbol": meta["epic"],
-                        "strategy": "US100 5m ORB",
-                        "mode": "SHADOW",
-                        "timeframe": "5m",
-                        "date": date_str,
-                        "side": side_str,
-                        "entry": entry_val,
-                        "exit": exit_val,
-                        "R": r_val,
-                        "exit_reason": exit_reason,
-                    }
-                )
-
-    # Newest first for dashboard display
-    signals.sort(key=lambda s: s["date"], reverse=True)
+    for row in rows:
+        date_str = row.session_date.isoformat()
+        signals.append(
+            {
+                "id": f"ORB-{row.epic}-{date_str}-{row.trade_num_in_day}",
+                "symbol": row.epic,
+                "strategy": row.strategy,
+                "mode": row.mode,
+                "timeframe": row.timeframe,
+                "date": date_str,
+                "side": str(row.direction or "").strip().upper(),
+                "entry": float(row.entry_price),
+                "exit": float(row.exit_price),
+                "R": float(row.r_multiple),
+                "exit_reason": row.exit_reason,
+                "stop_loss": float(row.stop_price) if row.stop_price is not None else None,
+                "target_price": float(row.target_price) if row.target_price is not None else None,
+                "or_high": float(row.or_high) if row.or_high is not None else None,
+                "or_low": float(row.or_low) if row.or_low is not None else None,
+                "entry_time": _format_utc_iso(row.entry_time),
+                "exit_time": _format_utc_iso(row.exit_time),
+            }
+        )
 
     total_trades = len(signals)
     wins = sum(1 for s in signals if s["R"] > 0)
@@ -97,7 +111,7 @@ def get_orb_shadow_signals() -> Dict[str, Any]:
         pf = 0.0
 
     return {
-        "symbol": meta["epic"],
+        "symbol": epic,
         "strategy": "US100 5m ORB",
         "mode": "SHADOW",
         "preregistered_date": meta["preregistered_date"],
@@ -117,41 +131,30 @@ def get_orb_shadow_signals() -> Dict[str, Any]:
 @router.get("/candles")
 def get_orb_shadow_candles(
     limit: int = Query(default=120, ge=10, le=500),
+    db: Session = Depends(get_db),
 ) -> List[Dict[str, Any]]:
-    """Return latest cached US100 5m mid candles (read-only) for chart inspection."""
-    if not M5_CACHE_PATH.exists():
-        return []
-
-    rows: List[Dict[str, Any]] = []
-    # Read efficiently from tail using simple line buffer
-    with M5_CACHE_PATH.open("r", encoding="utf-8", newline="") as f:
-        header_line = f.readline()
-        if not header_line:
-            return []
-        headers = [h.strip() for h in header_line.split(",")]
-        all_lines = f.readlines()[-limit:]
-
-    for line in all_lines:
-        parts = line.strip().split(",")
-        if len(parts) != len(headers):
-            continue
-        rec = dict(zip(headers, parts))
-        try:
-            o = (float(rec["open_bid"]) + float(rec["open_ask"])) / 2.0
-            h = (float(rec["high_bid"]) + float(rec["high_ask"])) / 2.0
-            l = (float(rec["low_bid"]) + float(rec["low_ask"])) / 2.0
-            c = (float(rec["close_bid"]) + float(rec["close_ask"])) / 2.0
-            v = float(rec.get("volume", 0.0) or 0.0)
-        except (KeyError, ValueError):
-            continue
-        rows.append(
-            {
-                "timestamp": rec["timestamp"],
-                "open": round(o, 2),
-                "high": round(h, 2),
-                "low": round(l, 2),
-                "close": round(c, 2),
-                "volume": v,
-            }
+    """Return latest US100 5m mid candles from ``orb_shadow_bars``."""
+    meta = _load_prereg_meta()
+    rows = (
+        db.query(OrbShadowBar)
+        .filter(
+            OrbShadowBar.epic == meta["epic"],
+            OrbShadowBar.resolution == meta["resolution"],
         )
-    return rows
+        .order_by(OrbShadowBar.timestamp.desc())
+        .limit(limit)
+        .all()
+    )
+    rows.reverse()
+
+    return [
+        {
+            "timestamp": _format_utc_iso(row.timestamp),
+            "open": round(float(row.open), 2),
+            "high": round(float(row.high), 2),
+            "low": round(float(row.low), 2),
+            "close": round(float(row.close), 2),
+            "volume": float(row.volume or 0.0),
+        }
+        for row in rows
+    ]

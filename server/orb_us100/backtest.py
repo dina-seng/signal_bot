@@ -133,6 +133,7 @@ def run_backtest(
     used_spread_fallback: bool = False,
     require_prior_atr: bool = True,
     allowed_dates: Optional[set[date]] = None,
+    apply_us_calendar: bool = True,
 ) -> BacktestResult:
     """Run ORB backtest across cash-session bars grouped by session_date."""
     if bars_df is None or bars_df.empty:
@@ -157,7 +158,11 @@ def run_backtest(
     atr_lookup = (
         prior_atr_map
         if prior_atr_map is not None
-        else compute_prior_daily_atr(bars_df, period=params.atr_period)
+        else compute_prior_daily_atr(
+            bars_df,
+            period=params.atr_period,
+            exclude_us_holidays=apply_us_calendar,
+        )
     )
 
     day_results: List[DayEvaluationResult] = []
@@ -178,6 +183,7 @@ def run_backtest(
             prior_atr14=prior_atr,
             params=params,
             used_spread_fallback=used_spread_fallback,
+            respect_us_calendar=apply_us_calendar,
         )
         day_results.append(res)
         if res.skipped_reason:

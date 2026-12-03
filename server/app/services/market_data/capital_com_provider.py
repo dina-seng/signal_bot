@@ -14,6 +14,14 @@ from typing import Any, Dict, List, Optional, Sequence
 import httpx
 import pandas as pd
 
+from app.core.capital_config import (
+    DEMO_BASE_URL,
+    LIVE_BASE_URL,
+    CapitalConfigError,
+    infer_capital_env_from_url,
+    resolve_capital_credentials,
+    resolve_capital_env,
+)
 from app.core.config import settings
 from app.core.logging import logger
 from app.schemas.candle import CandleCreate
@@ -70,6 +78,7 @@ class CapitalComProvider(BaseMarketDataProvider):
         email: Optional[str] = None,
         password: Optional[str] = None,
         base_url: Optional[str] = None,
+        env: Optional[str] = None,
         client: Optional[httpx.Client] = None,
         timeout: float = 15.0,
         price_side: str = "mid",
@@ -77,21 +86,69 @@ class CapitalComProvider(BaseMarketDataProvider):
         max_retries: int = 3,
         symbol_whitelist: Optional[Sequence[str]] = None,
     ) -> None:
-        self.api_key = (
-            api_key if api_key is not None else getattr(settings, "CAPITAL_COM_API_KEY", None)
-        )
-        self.email = (
-            email if email is not None else getattr(settings, "CAPITAL_COM_EMAIL", None)
-        )
-        self.password = (
-            password if password is not None else getattr(settings, "CAPITAL_COM_PASSWORD", None)
-        )
+        if api_key is not None or email is not None or password is not None:
+            self.api_key = api_key if api_key is not None else getattr(settings, "CAPITAL_COM_API_KEY", None)
+            self.email = email if email is not None else getattr(settings, "CAPITAL_COM_EMAIL", None)
+            self.password = password if password is not None else getattr(settings, "CAPITAL_COM_PASSWORD", None)
+        else:
+            try:
+                k, e, p = resolve_capital_credentials(
+                    capital_api_key=getattr(settings, "CAPITAL_COM_API_KEY", None),
+                    cap_api_key=getattr(settings, "CAP_API_KEY", None),
+                    capital_email=getattr(settings, "CAPITAL_COM_EMAIL", None),
+                    cap_identifier=getattr(settings, "CAP_IDENTIFIER", None),
+                    capital_password=getattr(settings, "CAPITAL_COM_PASSWORD", None),
+                    cap_password=getattr(settings, "CAP_API_PASSWORD", None),
+                )
+                self.api_key, self.email, self.password = k, e, p
+            except CapitalConfigError as exc:
+                if client is None:
+                    raise CapitalComProviderError(str(exc)) from exc
+                self.api_key = None
+                self.email = None
+                self.password = None
+
         raw_base = (
             base_url
             if base_url is not None
-            else getattr(settings, "CAPITAL_COM_BASE_URL", DEFAULT_CAPITAL_COM_BASE_URL)
+            else getattr(settings, "CAPITAL_COM_BASE_URL", None)
         )
-        self.base_url = (raw_base or DEFAULT_CAPITAL_COM_BASE_URL).rstrip("/")
+        cfg_cap_com_env = getattr(settings, "CAPITAL_COM_ENV", None)
+        cfg_cap_env = getattr(settings, "CAP_ENV", None)
+
+        if base_url is not None:
+            url_env = infer_capital_env_from_url(base_url)
+            if env is not None:
+                resolved_env, resolved_url, _ = resolve_capital_env(
+                    requested_env=env,
+                    base_url=base_url,
+                )
+                self.env = resolved_env
+                self.base_url = resolved_url
+            else:
+                self.env = url_env or "custom"
+                self.base_url = base_url.rstrip("/")
+        elif env is not None or cfg_cap_com_env or cfg_cap_env or raw_base:
+            try:
+                resolved_env, resolved_url, _ = resolve_capital_env(
+                    requested_env=env,
+                    capital_com_env=cfg_cap_com_env,
+                    cap_env=cfg_cap_env,
+                    base_url=raw_base,
+                )
+                self.env = resolved_env
+                self.base_url = resolved_url
+            except CapitalConfigError as exc:
+                raise CapitalComProviderError(str(exc)) from exc
+        elif client is not None:
+            # Injected HTTP client in hermetic unit tests
+            self.env = "live"
+            self.base_url = DEFAULT_CAPITAL_COM_BASE_URL
+        else:
+            raise CapitalComProviderError(
+                "Ambiguous Capital.com environment: explicitly set CAPITAL_COM_ENV ('demo' or 'live') "
+                "or CAPITAL_COM_BASE_URL."
+            )
         self.timeout = timeout
         self.price_side = (price_side or "mid").strip().lower()
         if self.price_side not in ("mid", "bid", "ask"):
@@ -235,7 +292,9 @@ class CapitalComProvider(BaseMarketDataProvider):
         self.cst = cst
         self.security_token = security_token
         self._last_activity_monotonic = time.monotonic()
-        logger.info("Authenticated with Capital.com REST API session.")
+        logger.info(
+            f"Authenticated with Capital.com REST API session (env={self.env}, base_url={self.base_url})."
+        )
         return {"CST": self.cst, "X-SECURITY-TOKEN": self.security_token}
 
     def _auth_headers(self) -> Dict[str, str]:

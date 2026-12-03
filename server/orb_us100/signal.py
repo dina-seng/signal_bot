@@ -8,6 +8,7 @@ from typing import List, Optional, Sequence
 
 import pandas as pd
 
+from orb_us100.calendar import CashSessionSchedule, get_session_schedule
 from orb_us100.params import ORBParams
 from orb_us100.simulate import (
     BarView,
@@ -87,9 +88,21 @@ def _to_time(hm: tuple[int, int]) -> time:
     return time(hm[0], hm[1])
 
 
-def _compute_effective_exit_time(bars: Sequence[BarView], params: ORBParams) -> time:
-    """Return 15:55 ET on normal days, or (last_bar_time - 5 min) on early-close days."""
+def _compute_effective_exit_time(
+    bars: Sequence[BarView],
+    params: ORBParams,
+    schedule: Optional[CashSessionSchedule] = None,
+) -> time:
+    """Return 15:55 ET on normal days, or early-close exit / (last_bar - 5 min) on half-days."""
     last_bar_t = _to_time(bars[-1].et_time_hour_min)
+    if schedule is not None and schedule.is_early_close and schedule.close_et is not None:
+        early_cap = (
+            datetime.combine(bars[-1].session_date, schedule.close_et) - timedelta(minutes=10)
+        ).time()
+        last_minus_5 = (
+            datetime.combine(bars[-1].session_date, last_bar_t) - timedelta(minutes=5)
+        ).time()
+        return min(params.exit_time_et, early_cap, last_minus_5)
     if last_bar_t >= params.exit_time_et:
         return params.exit_time_et
     dt = datetime.combine(bars[-1].session_date, last_bar_t) - timedelta(minutes=5)
@@ -101,12 +114,36 @@ def evaluate_day(
     prior_atr14: Optional[float],
     params: ORBParams,
     used_spread_fallback: bool = False,
+    respect_us_calendar: bool = True,
 ) -> DayEvaluationResult:
     """Evaluate a single cash session day purely from closed bars (zero lookahead)."""
     if not day_bars:
         raise ValueError("day_bars cannot be empty.")
 
     session_date = day_bars[0].session_date
+    schedule: Optional[CashSessionSchedule] = (
+        get_session_schedule(session_date) if respect_us_calendar else None
+    )
+    if schedule is not None and not schedule.is_trading_day:
+        reason = "us_market_holiday" if schedule.is_holiday else "weekend"
+        return DayEvaluationResult(
+            session_date=session_date,
+            skipped_reason=reason,
+            opening_range=None,
+            effective_exit_time=None,
+        )
+
+    if schedule is not None and schedule.is_early_close and schedule.close_et is not None:
+        day_bars = [
+            b for b in day_bars if _to_time(b.et_time_hour_min) < schedule.close_et
+        ]
+        if not day_bars:
+            return DayEvaluationResult(
+                session_date=session_date,
+                skipped_reason="incomplete_opening_range",
+                opening_range=None,
+                effective_exit_time=None,
+            )
     or_start = params.session_start_et
     or_end_dt = datetime.combine(session_date, or_start) + timedelta(minutes=params.or_minutes)
     or_end = or_end_dt.time()
@@ -204,7 +241,7 @@ def evaluate_day(
                 effective_exit_time=None,
             )
 
-    effective_exit_time = _compute_effective_exit_time(day_bars, params)
+    effective_exit_time = _compute_effective_exit_time(day_bars, params, schedule=schedule)
 
     trades: List[TradeRecord] = []
     position: Optional[OpenPosition] = None
