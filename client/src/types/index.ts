@@ -171,4 +171,4 @@ export interface ClosedTrade {
   closedAt: string;
 }
 
-export type NavigationTab = 'dashboard' | 'signals' | 'positions' | 'news' | 'settings';
+export type NavigationTab = 'dashboard' | 'signals' | 'charts' | 'positions' | 'news' | 'settings';

@@ -47,7 +47,7 @@ export const KPICard: React.FC<KPICardProps> = ({
 
   if (skeleton) {
     return (
-      <Card solid className="flex h-full w-full min-w-0 flex-col justify-between p-5" interactive={false}>
+      <Card solid className="flex h-full w-full min-w-0 flex-col justify-between gap-6 p-6 sm:p-7" interactive={false}>
         <div>
           <div className="flex items-center justify-between gap-2">
             <div className="h-2.5 w-20 animate-pulse rounded bg-white/[0.08]" />
@@ -68,7 +68,7 @@ export const KPICard: React.FC<KPICardProps> = ({
       solid
       title={tooltip}
       glowOnHover={glow}
-      className="flex h-full w-full min-w-0 flex-col justify-between p-5"
+      className="flex h-full w-full min-w-0 flex-col justify-between gap-6 p-6 sm:p-7"
     >
       <div>
         {/* Top Header Row */}
@@ -85,7 +85,7 @@ export const KPICard: React.FC<KPICardProps> = ({
 
         {/* Main Metric Value & Delta Badge */}
         <div className="mt-4 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-          <span className={`font-mono text-[1.65rem] font-semibold leading-none tracking-tight tabular-nums ${valueClass}`}>
+          <span className={`font-mono text-[1.75rem] font-semibold leading-none tracking-tight tabular-nums ${valueClass}`}>
             {value}
           </span>
 
@@ -110,7 +110,7 @@ export const KPICard: React.FC<KPICardProps> = ({
 
       {/* Micro Context Footer */}
       {(subLabel || subValue) && (
-        <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5 font-mono text-[10px]">
+        <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-3 font-mono text-[10px]">
           <span className="truncate text-ink-muted">{subLabel}</span>
           <span className="truncate font-medium text-ink-secondary">{subValue}</span>
         </div>

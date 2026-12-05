@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Position, ClosedTrade, OrbPaperTrade } from '../types';
 import { formatPrice, formatPnL } from '../utils/formatters';
+import { EmptyState } from './EmptyState';
 
 interface ActivePositionsTableProps {
   positions: Position[];
@@ -125,6 +126,13 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
       {/* Table container — solid surface for values; glass stays on the outer panel */}
       <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-white/[0.07] bg-[#0b0814] shadow-inner">
         {activeTab === 'open' ? (
+          !isLoading && positions.length === 0 ? (
+            <EmptyState
+              icon={Briefcase}
+              title="No open positions yet"
+              description="Qualified setups appear here automatically once a signal is executed. You can also run a scan to look for one."
+            />
+          ) : (
           /* OPEN POSITIONS TABLE */
           <table className="w-full min-w-[640px] text-left text-xs">
             <thead className="border-b border-white/[0.07] bg-void/60 text-[10px] uppercase tracking-wider text-ink-muted">
@@ -151,12 +159,6 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
                     ))}
                   </tr>
                 ))
-              ) : positions.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-8 text-center text-xs italic text-ink-muted">
-                    No active positions open in database. (Execute signals or trigger scanner to open paper orders)
-                  </td>
-                </tr>
               ) : (
                 positions.map((pos) => {
                   const isBuy = pos.side === 'BUY';
@@ -252,7 +254,15 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
               )}
             </tbody>
           </table>
+          )
         ) : activeTab === 'orb_paper' ? (
+          !isLoading && orbPaperTrades.length === 0 ? (
+            <EmptyState
+              icon={Activity}
+              title="No US100 ORB trades recorded"
+              description="The opening-range breakout strategy runs during the New York session, 09:35–11:30 ET. Trades land here once a breakout confirms."
+            />
+          ) : (
           /* US100 ORB LIVE PAPER TRADES TABLE (from paper_trades DB) */
           <table className="w-full min-w-[640px] text-left text-xs">
             <thead className="border-b border-neon-lavender/15 bg-void/60 text-[10px] uppercase tracking-wider text-ink-muted">
@@ -279,12 +289,6 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
                     ))}
                   </tr>
                 ))
-              ) : orbPaperTrades.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-8 text-center text-xs italic text-ink-muted">
-                    No US100 5m ORB paper trades recorded yet. Live NY RTH scanner runs 09:35&ndash;11:30 ET.
-                  </td>
-                </tr>
               ) : (
                 orbPaperTrades.map((trade) => {
                   const isBuy = trade.side === 'BUY';
@@ -340,7 +344,15 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
               )}
             </tbody>
           </table>
+          )
         ) : (
+          !isLoading && closedTrades.length === 0 ? (
+            <EmptyState
+              icon={History}
+              title="No closed trades yet"
+              description="Completed positions and their realized results will appear here as soon as the first trade closes."
+            />
+          ) : (
           /* CLOSED TRADES HISTORY TABLE */
           <table className="w-full min-w-[640px] text-left text-xs">
             <thead className="border-b border-white/[0.07] bg-void/60 text-[10px] uppercase tracking-wider text-ink-muted">
@@ -367,12 +379,6 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
                     ))}
                   </tr>
                 ))
-              ) : closedTrades.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-8 text-center text-xs italic text-ink-muted">
-                    No closed trades recorded in backend history yet.
-                  </td>
-                </tr>
               ) : (
                 closedTrades.map((trade) => {
                   const isBuy = trade.side === 'BUY';
@@ -465,6 +471,7 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
               )}
             </tbody>
           </table>
+          )
         )}
       </div>
     </div>

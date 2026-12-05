@@ -44,6 +44,46 @@ export const App: React.FC = () => {
             }
           />
           <Route
+            path="/signals"
+            element={
+              <ProtectedRoute>
+                <Dashboard initialTab="signals" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/charts"
+            element={
+              <ProtectedRoute>
+                <Dashboard initialTab="charts" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/positions"
+            element={
+              <ProtectedRoute>
+                <Dashboard initialTab="positions" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/risk"
+            element={
+              <ProtectedRoute>
+                <Dashboard initialTab="news" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <ProtectedRoute>
+                <Dashboard initialTab="settings" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/journal"
             element={
               <ProtectedRoute>

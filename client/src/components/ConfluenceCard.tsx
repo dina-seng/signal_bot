@@ -14,10 +14,10 @@ import {
   BarChart2,
   Activity,
   Layers,
+  CandlestickChart,
 } from 'lucide-react';
 import { TradeSignal, PairSymbol } from '../types';
 import { formatPrice } from '../utils/formatters';
-import { TradingViewMiniWidget } from './TradingViewMiniWidget';
 import { Card } from './Card';
 
 interface ConfluenceCardProps {
@@ -40,7 +40,6 @@ export const ConfluenceCard: React.FC<ConfluenceCardProps> = ({
   minScore,
 }) => {
   const [isAiExpanded, setIsAiExpanded] = useState<boolean>(true);
-  const [viewMode, setViewMode] = useState<'ticker' | 'tradingview'>('ticker');
 
   const isBuy = signal.direction === 'BUY';
   const isSell = signal.direction === 'SELL';
@@ -111,19 +110,6 @@ export const ConfluenceCard: React.FC<ConfluenceCardProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {/* View Mode Toggle Button */}
-            <button
-              onClick={() => setViewMode(viewMode === 'ticker' ? 'tradingview' : 'ticker')}
-              className={`min-h-[44px] sm:min-h-0 flex items-center justify-center whitespace-nowrap rounded-lg border px-2.5 py-1 sm:py-0.5 font-mono text-[10px] transition-colors cursor-pointer touch-manipulation ${
-                viewMode === 'tradingview'
-                  ? 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30'
-                  : 'bg-white/[0.04] text-zinc-400 border-white/10 hover:text-white'
-              }`}
-              title={viewMode === 'tradingview' ? 'Switch to Live Ticker' : 'Switch to Mini Chart'}
-            >
-              {viewMode === 'tradingview' ? 'Mini Chart' : 'Live Ticker'}
-            </button>
-
             {/* Direction Badge */}
             {hasSetup ? (
               <div
@@ -149,15 +135,8 @@ export const ConfluenceCard: React.FC<ConfluenceCardProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2 gap-4">
           {/* LEFT COLUMN: Price Ticker & AI Neural Intelligence */}
           <div className="space-y-3.5">
-            {/* 2. Live Price Ticker or TradingView Mini Widget */}
-            {viewMode === 'tradingview' ? (
-              <div className="rounded-xl overflow-hidden border border-white/10">
-                <TradingViewMiniWidget symbol={signal.symbol} height={180} />
-              </div>
-            ) : (
-              <div
-                className={`rounded-xl border p-3 transition-all duration-300 ${tickBg}`}
-              >
+            {/* 2. Live price ticker — full charts live on /charts, not in the feed */}
+            <div className={`rounded-xl border p-3 transition-all duration-300 ${tickBg}`}>
                 <div className="flex items-center justify-between font-mono">
                   <div className="flex items-center gap-2 text-xs text-zinc-400">
                     <span
@@ -188,8 +167,7 @@ export const ConfluenceCard: React.FC<ConfluenceCardProps> = ({
                     {tickDirection === 'down' && <TrendingDown className="h-3.5 w-3.5 text-rose-500" />}
                   </div>
                 </div>
-              </div>
-            )}
+            </div>
 
             {/* 3. AI Intelligence Layer */}
             <div className="rounded-xl border border-indigo-500/20 bg-gradient-to-b from-indigo-950/30 to-violet-950/20 p-3.5 backdrop-blur-md">
@@ -390,9 +368,11 @@ export const ConfluenceCard: React.FC<ConfluenceCardProps> = ({
         {onSelectSignalForChart && (
           <button
             onClick={() => onSelectSignalForChart(signal.symbol)}
-            className="inline-flex min-h-[44px] md:min-h-0 items-center gap-1 text-[11px] text-zinc-400 hover:text-indigo-300 transition-colors cursor-pointer touch-manipulation"
+            className="inline-flex min-h-[44px] md:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-neon-lavender/30 hover:text-ink cursor-pointer touch-manipulation"
+            title={`Open the ${signal.symbol} chart`}
           >
-            <span>Inspect Chart</span>
+            <CandlestickChart className="h-3 w-3" />
+            <span>View chart</span>
             <ArrowRight className="h-3 w-3" />
           </button>
         )}

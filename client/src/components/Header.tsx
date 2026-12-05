@@ -12,6 +12,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Wallet,
 } from 'lucide-react';
 import { AccountSummary, RiskStatus } from '../types';
 import { formatCurrency, formatPnL } from '../utils/formatters';
@@ -123,7 +124,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-white/[0.07] bg-void/75 px-4 py-2.5 backdrop-blur-2xl sm:px-6">
+    <header className="sticky top-0 z-30 w-full min-w-0 overflow-x-hidden border-b border-white/[0.07] bg-void/75 px-3 py-2.5 backdrop-blur-2xl sm:px-6">
       <div className="flex min-w-0 items-center justify-between gap-2 sm:gap-3">
         {/* Left: mobile menu + page title */}
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
@@ -135,26 +136,21 @@ export const Header: React.FC<HeaderProps> = ({
             <Menu className="h-4 w-4" />
           </button>
 
-          <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold tracking-tight text-ink sm:text-[15px]">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[13px] font-semibold leading-tight tracking-tight text-ink sm:text-sm lg:text-[15px]">
               {pageTitle}
             </h1>
             {pageSubtitle && (
-              <p className="hidden truncate font-mono text-[10px] uppercase tracking-micro text-ink-faint sm:block">
+              <p className="hidden truncate font-mono text-[10px] uppercase tracking-micro text-ink-faint lg:block">
                 {pageSubtitle}
               </p>
             )}
           </div>
         </div>
 
-        {/* Right: status, account controls */}
+        {/* Right: status, balance, account controls. Instrument/technical tags
+            live in the dashboard's "System details" disclosure instead. */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {/* Market instrument pill */}
-          <span className="hidden items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono text-[10px] font-semibold text-ink-secondary lg:inline-flex">
-            <span className={`h-1.5 w-1.5 rounded-full ${isScannerRunning ? 'animate-pulse bg-profit' : 'bg-ink-faint'}`} />
-            XAU/USD · LONG-ONLY
-          </span>
-
           {/* System status pill with telemetry popover */}
           <div className="relative" ref={statusRef}>
             <button
@@ -223,6 +219,18 @@ export const Header: React.FC<HeaderProps> = ({
                     <span className="text-ink-secondary">T-{lastUpdatedSecondsAgo}s ago</span>
                   </div>
 
+                  {/* Balance / equity stay reachable when the header chips collapse */}
+                  <div className="flex items-center justify-between border-t border-white/[0.08] pt-2">
+                    <span className="flex items-center gap-1.5 text-ink-muted">
+                      <Wallet className="h-3.5 w-3.5 text-ink-faint" />
+                      Balance / equity
+                    </span>
+                    <span className="text-right font-semibold text-ink">
+                      {formatCurrency(account.balance)}
+                      <span className="ml-1.5 font-normal text-ink-muted">{formatCurrency(account.equity)}</span>
+                    </span>
+                  </div>
+
                   <div className="flex items-center justify-between border-t border-white/[0.08] pt-2">
                     <span className="flex items-center gap-1.5 text-ink-muted">
                       <ShieldCheck className="h-3.5 w-3.5 text-ink-faint" />
@@ -251,32 +259,33 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* Balance / equity / P&L chips */}
+          {/* Balance chip (from lg). Equity + PnL join at xl; everything stays in
+              the status popover below those breakpoints so the title never clips. */}
           <div className="hidden items-center gap-1.5 font-mono lg:flex">
             <div className="flex items-baseline gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
               <span className="text-[9px] font-semibold uppercase tracking-wider text-ink-muted">BAL</span>
               <span className="text-xs font-semibold text-ink">{formatCurrency(account.balance)}</span>
             </div>
-            <div className="flex items-baseline gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
+            <div className="hidden items-baseline gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 xl:flex">
               <span className="text-[9px] font-semibold uppercase tracking-wider text-ink-muted">EQ</span>
               <span className="text-xs font-semibold text-ink">{formatCurrency(account.equity)}</span>
             </div>
           </div>
 
           <div
-            className={`flex items-baseline gap-1.5 rounded-lg border px-2 py-1.5 font-mono ${
+            className={`hidden items-baseline gap-1.5 rounded-lg border px-2 py-1.5 font-mono xl:flex ${
               pnlMeta.isPositive
                 ? 'border-profit/20 bg-profit/10 text-profit-bright'
                 : 'border-loss/20 bg-loss/10 text-loss-bright'
             }`}
             title="Floating profit and loss"
           >
-            <span className="hidden text-[9px] font-semibold uppercase tracking-wider opacity-80 sm:inline">PnL</span>
+            <span className="hidden text-[9px] font-semibold uppercase tracking-wider opacity-80 xl:inline">PnL</span>
             <span className="text-xs font-semibold">{pnlMeta.formatted}</span>
           </div>
 
           {/* Sync countdown + refresh */}
-          <div className="hidden items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[10px] text-ink-muted lg:flex">
+          <div className="hidden items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[10px] text-ink-muted xl:flex">
             <span className={`h-1.5 w-1.5 rounded-full ${isRefreshing ? 'animate-ping bg-neon-lavender' : 'bg-ink-faint'}`} />
             <span>SYNC {pollSecondsRemaining}s</span>
           </div>
@@ -284,12 +293,12 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-lg border border-neon-lavender/30 bg-neon-violet px-2.5 py-1.5 text-xs font-semibold text-ink shadow-glow-violet transition-all hover:bg-electric disabled:cursor-wait disabled:opacity-70"
+            className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-neon-lavender/30 bg-neon-violet px-2.5 py-1.5 text-xs font-semibold text-ink shadow-glow-violet transition-all hover:bg-electric disabled:cursor-wait disabled:opacity-70"
             title="Sync all API endpoints"
             aria-label="Refresh data"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span className="hidden xs:inline">Sync</span>
+            <span className="hidden sm:inline">Sync</span>
           </button>
 
           {/* Account menu */}
@@ -301,7 +310,7 @@ export const Header: React.FC<HeaderProps> = ({
               aria-haspopup="menu"
               title="Account menu"
             >
-              <span className="flex h-7 w-7 items-center justify-center rounded-md border border-neon-lavender/25 bg-neon-violet/20 font-mono text-[10px] font-bold text-neon-lavender">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neon-lavender/25 bg-neon-violet/20 font-mono text-[10px] font-bold text-neon-lavender">
                 {initials}
               </span>
               <span className="hidden max-w-[9rem] truncate text-xs font-medium text-ink-secondary xl:block">

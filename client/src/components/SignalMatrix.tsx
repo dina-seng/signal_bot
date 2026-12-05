@@ -11,6 +11,7 @@ import {
 import { TradeSignal, PairSymbol, AssetFilter, OrbPaperPerformanceResponse } from '../types';
 import { ConfluenceCard } from './ConfluenceCard';
 import { Card } from './Card';
+import { EmptyState } from './EmptyState';
 import { AppConfig, BackendQuote } from '../services/api';
 import { formatPrice, formatPnL } from '../utils/formatters';
 
@@ -251,14 +252,15 @@ export const SignalMatrix: React.FC<SignalMatrixProps> = ({
               </div>
             </div>
           ) : activeSignals.length === 0 ? (
-            <div className="w-full min-w-0 rounded-2xl border border-white/[0.07] bg-void/60 p-8 text-center font-mono sm:p-10">
-              <p className="mb-1 text-sm font-semibold text-ink">No Active Signals For XAU/USD</p>
-              <p className="mx-auto max-w-md text-xs text-ink-muted">
-                {appConfig?.smc_allow_short !== true
-                  ? 'Long-Only mode active: awaiting confirmed bullish liquidity sweep and displacement setup.'
-                  : 'Awaiting confirmed liquidity sweep and order-flow imbalance before triggering trade setup.'}
-              </p>
-            </div>
+            <EmptyState
+              icon={Layers}
+              title="No active XAU/USD setups"
+              description={
+                appConfig?.smc_allow_short !== true
+                  ? 'Long-only mode. The desk is waiting for a confirmed bullish liquidity sweep before acting.'
+                  : 'Waiting for a confirmed liquidity sweep and order-flow imbalance before a setup qualifies.'
+              }
+            />
           ) : (
             <div className={activeSignals.length === 1 ? 'w-full min-w-0' : 'grid w-full min-w-0 grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2'}>
               {activeSignals.map((sig) => (

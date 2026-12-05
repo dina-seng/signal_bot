@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Sidebar } from '../components/Sidebar';
 import { MobileMenu } from '../components/MobileMenu';
 import { Header } from '../components/Header';
@@ -7,8 +8,7 @@ import { SignalMatrix } from '../components/SignalMatrix';
 import { ActivePositionsTable } from '../components/ActivePositionsTable';
 import { NotificationSettings } from '../components/NotificationSettings';
 import { NewsRiskMonitor } from '../components/NewsRiskMonitor';
-import { TradingChart } from '../components/TradingChart';
-import { TradingViewWidget } from '../components/TradingViewWidget';
+import { ChartPanel } from '../components/ChartPanel';
 import { SystemTelemetry } from '../components/SystemTelemetry';
 import { GlassCard } from '../components/ui/GlassCard';
 import { KPICard } from '../components/KPICard';
@@ -50,12 +50,14 @@ import {
   ApiError,
 } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
-import { formatCurrency, formatPrice, getTimeUntil } from '../utils/formatters';
+import { formatCurrency, getTimeUntil } from '../utils/formatters';
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   CandlestickChart,
   Coins,
+  Info,
   RefreshCw,
   ShieldAlert,
   Wallet,
@@ -63,9 +65,16 @@ import {
 
 const SUPPORTED_PAIRS: PairSymbol[] = ['XAU/USD'];
 
-export const Dashboard: React.FC = () => {
-  const { isAdmin, user: authUser, signOut } = useAuth();
-  const [currentTab, setCurrentTab] = useState<NavigationTab>('dashboard');
+export interface DashboardProps {
+  /** Tab pinned by the route (/dashboard, /signals, /charts). */
+  initialTab?: NavigationTab;
+}
+
+export const Dashboard: React.FC<DashboardProps> = ({ initialTab = 'dashboard' }) => {
+  const { isAdmin, signOut } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [currentTab, setCurrentTab] = useState<NavigationTab>(initialTab);
   const [account, setAccount] = useState(initialAccountSummary);
   const [stats, setStats] = useState(initialPerformanceStats);
   const [signals, setSignals] = useState<TradeSignal[]>(initialSignals);
@@ -75,13 +84,13 @@ export const Dashboard: React.FC = () => {
   const [news, setNews] = useState<NewsEvent[]>(initialNewsEvents);
   const [riskStatus, setRiskStatus] = useState<RiskStatus>(initialRiskStatus);
   const [selectedChartSymbol, setSelectedChartSymbol] = useState<PairSymbol>('XAU/USD');
-  const [chartViewMode, setChartViewMode] = useState<'signals' | 'live'>('signals');
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('ALL');
   const [orbPaperData, setOrbPaperData] = useState<OrbPaperPerformanceResponse | null>(null);
   const [livePrices, setLivePrices] = useState<Record<string, number>>({});
   const [latestQuote, setLatestQuote] = useState<BackendQuote | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [showQuoteDebug, setShowQuoteDebug] = useState<boolean>(false);
+  const [showSystemDetails, setShowSystemDetails] = useState<boolean>(false);
 
   // Telegram & Scanner live status
   const [telegramStatus, setTelegramStatus] = useState<BackendTelegramStatus | null>(null);
@@ -1013,81 +1022,29 @@ export const Dashboard: React.FC = () => {
     }
   }, []);
 
-  const handleSelectSignalForChart = (symbol: PairSymbol) => {
-    setSelectedChartSymbol(symbol);
-    const chartEl = document.getElementById('chart-section');
-    if (chartEl) {
-      chartEl.scrollIntoView({ behavior: 'smooth' });
-    }
-  };
+  // Signal cards deep-link into the dedicated chart page for that instrument.
+  const handleOpenChart = useCallback(
+    (symbol: PairSymbol) => {
+      setSelectedChartSymbol(symbol);
+      setCurrentTab('charts');
+      navigate('/charts');
+    },
+    [navigate]
+  );
 
+  // Every "view chart" affordance routes to the dedicated chart page.
+  const handleSelectSignalForChart = handleOpenChart;
+
+  // One chart surface for the whole app: lightweight-charts only. It fetches and
+  // resizes its own candles/quote, so no page has to duplicate that logic.
   const renderChartPanel = () => (
-    <div className="w-full min-w-0">
-      {/* Two-Chart Toggle Header: Bot Signals (lightweight-charts) vs Live Market (TradingView) */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 sm:px-5 pt-3.5 sm:pt-4 pb-2.5 border-b border-white/10">
-        <div
-          role="tablist"
-          aria-label="Chart Mode"
-          className="inline-flex items-center p-0.5 rounded-xl bg-[#0a0b10] border border-[#1d2230]"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={chartViewMode === 'signals'}
-            onClick={() => setChartViewMode('signals')}
-            className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer touch-manipulation ${
-              chartViewMode === 'signals'
-                ? 'bg-[#161922] text-cyan-300 border border-cyan-500/30 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5" />
-            <span>Bot Signals</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={chartViewMode === 'live'}
-            onClick={() => setChartViewMode('live')}
-            className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer touch-manipulation ${
-              chartViewMode === 'live'
-                ? 'bg-[#161922] text-emerald-300 border border-emerald-500/30 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            <CandlestickChart className="w-3.5 h-3.5" />
-            <span>Live Market</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">Asset:</span>
-          <select
-            aria-label="Select chart asset"
-            value={selectedChartSymbol}
-            onChange={(e) => setSelectedChartSymbol(e.target.value as PairSymbol)}
-            className="min-h-[36px] sm:min-h-0 px-2.5 py-1 rounded-lg bg-[#0a0b10] text-xs font-mono font-semibold text-slate-200 border border-[#1d2230] focus:outline-none focus:border-cyan-400/50 cursor-pointer"
-          >
-            <option value="XAU/USD">XAU/USD (Gold)</option>
-            <option value="US100">US100 (Nasdaq)</option>
-          </select>
-        </div>
-      </div>
-
-      {chartViewMode === 'signals' ? (
-        <TradingChart
-          selectedSymbol={selectedChartSymbol}
-          onSymbolChange={(sym) => setSelectedChartSymbol(sym)}
-          latestQuote={latestQuote}
-          signals={signals}
-          activeSignal={signals.find((s) => s.symbol === selectedChartSymbol && s.hasActiveSignal)}
-        />
-      ) : (
-        <div className="p-3.5 sm:p-5">
-          <TradingViewWidget symbol={selectedChartSymbol} />
-        </div>
-      )}
-    </div>
+    <ChartPanel
+      selectedSymbol={selectedChartSymbol}
+      onSymbolChange={setSelectedChartSymbol}
+      latestQuote={latestQuote}
+      signals={signals}
+      activeSignal={signals.find((s) => s.symbol === selectedChartSymbol && s.hasActiveSignal)}
+    />
   );
 
   // Non-admin users never see (or keep) the admin-only settings tab.
@@ -1095,10 +1052,56 @@ export const Dashboard: React.FC = () => {
     if (!isAdmin && currentTab === 'settings') setCurrentTab('dashboard');
   }, [isAdmin, currentTab]);
 
+  // Each tab has a stable URL so the browser back/forward buttons work.
+  // Each tab owns a distinct path so a route change never drops the active tab.
+  // Note: the public marketing feed already owns /news, so the in-app risk tab
+  // lives at /risk.
+  const TAB_PATHS: Record<NavigationTab, string> = {
+    dashboard: '/dashboard',
+    signals: '/signals',
+    charts: '/charts',
+    positions: '/positions',
+    news: '/risk',
+    settings: '/settings',
+  };
+
+  const PATH_TABS: Record<string, NavigationTab> = {
+    '/dashboard': 'dashboard',
+    '/signals': 'signals',
+    '/charts': 'charts',
+    '/positions': 'positions',
+    '/risk': 'news',
+    '/settings': 'settings',
+  };
+
+  const handleTabChange = useCallback(
+    (tab: NavigationTab) => {
+      setCurrentTab(tab);
+      const path = TAB_PATHS[tab];
+      if (location.pathname !== path) navigate(path);
+    },
+    [navigate, location.pathname]
+  );
+
+  // Route → tab (covers direct links, refresh and back/forward).
+  useEffect(() => {
+    const tab = PATH_TABS[location.pathname];
+    if (!tab || tab === currentTab) return;
+
+    // Settings is admin-only: everyone else lands back on the desk.
+    if (tab === 'settings' && !isAdmin) {
+      setCurrentTab('dashboard');
+      navigate('/dashboard', { replace: true });
+      return;
+    }
+    setCurrentTab(tab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, isAdmin]);
+
   // Shared navigation props for the persistent sidebar and the mobile drawer
   const sidebarProps = {
     currentTab,
-    onTabChange: setCurrentTab,
+    onTabChange: handleTabChange,
     signalsCount: signals.filter((s) => s.hasActiveSignal).length,
     positionsCount: positions.length,
     isBlackout: riskStatus.isBlackout,
@@ -1110,6 +1113,7 @@ export const Dashboard: React.FC = () => {
   const pageMeta: Record<NavigationTab, { title: string; subtitle: string }> = {
     dashboard: { title: 'Trading Desk', subtitle: 'Unified overview' },
     signals: { title: 'Signals', subtitle: 'Multi-timeframe confluence' },
+    charts: { title: 'Charts', subtitle: 'Price action & structure' },
     positions: { title: 'Positions', subtitle: 'Open & closed orders' },
     news: { title: 'News & Risk', subtitle: 'Macroeconomic monitor' },
     settings: { title: 'Daemon Settings', subtitle: 'Alert engine' },
@@ -1195,39 +1199,87 @@ export const Dashboard: React.FC = () => {
           </div>
         )}
 
-        {/* Workspace meta strip — the page title lives in the topbar */}
-        <div className="flex min-w-0 flex-col gap-2 border-b border-white/[0.06] bg-void/40 px-4 py-2 font-mono text-[10px] text-ink-muted backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        {/* Slim context strip — instrument + status only. Technical detail is opt-in. */}
+        <div className="flex min-w-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-void/40 px-4 py-2.5 font-mono text-[10px] text-ink-muted sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 uppercase tracking-micro">Active instrument</span>
+            <span className="hidden shrink-0 uppercase tracking-micro sm:inline">Instrument</span>
             <span className="truncate font-semibold text-ink-secondary">XAU/USD · Long-Only</span>
-            <span className="hidden text-ink-faint sm:inline">|</span>
-            <span className="hidden truncate text-ink-faint sm:inline">15m execution · 1h structure · 4h bias</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setShowQuoteDebug((prev) => !prev)}
-              className={`min-h-[36px] rounded border px-2 font-mono text-[10px] transition-colors sm:min-h-0 ${
-                showQuoteDebug
-                  ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
-                  : 'border-white/[0.08] bg-white/[0.03] text-ink-muted hover:text-ink'
-              }`}
-              title="Toggle Dev-only Quote Diagnostics"
-              aria-pressed={showQuoteDebug}
-            >
-              Quote diagnostics
-            </button>
             <span
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                 isApiConnected
                   ? 'border-profit/25 bg-profit/10 text-profit-bright'
                   : 'border-amber-400/30 bg-amber-400/10 text-amber-300'
               }`}
             >
-              {isApiConnected ? 'FASTAPI /api/v1 · LIVE' : 'SIMULATION MODE'}
+              {isApiConnected ? 'LIVE' : 'SIMULATION'}
             </span>
           </div>
+
+          <button
+            onClick={() => setShowSystemDetails((prev) => !prev)}
+            aria-expanded={showSystemDetails}
+            aria-controls="system-details"
+            className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px] transition-colors ${
+              showSystemDetails
+                ? 'border-neon-lavender/30 bg-neon-violet/15 text-ink'
+                : 'border-white/[0.08] bg-white/[0.03] text-ink-muted hover:text-ink'
+            }`}
+          >
+            <Info className="h-3 w-3" />
+            System details
+          </button>
         </div>
+
+        {/* Progressive disclosure: technical execution detail lives here, not in the header */}
+        {showSystemDetails && (
+          <div
+            id="system-details"
+            className="border-b border-white/[0.06] bg-void/60 px-4 py-3 font-mono text-[10px] text-ink-muted sm:px-6"
+          >
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="min-w-0">
+                <dt className="uppercase tracking-micro text-ink-faint">Execution</dt>
+                <dd className="truncate font-semibold text-ink-secondary">15m</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="uppercase tracking-micro text-ink-faint">Structure</dt>
+                <dd className="truncate font-semibold text-ink-secondary">1h</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="uppercase tracking-micro text-ink-faint">Bias</dt>
+                <dd className="truncate font-semibold text-ink-secondary">4h</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="uppercase tracking-micro text-ink-faint">Score gate</dt>
+                <dd className="truncate font-semibold text-ink-secondary">
+                  {appConfig ? `\u2265 ${appConfig.min_confluence_score}` : '\u2014'}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="uppercase tracking-micro text-ink-faint">Refresh</dt>
+                <dd className="truncate font-semibold text-ink-secondary">{pollSeconds}s</dd>
+              </div>
+            </dl>
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2.5">
+              <span className="text-ink-faint">Backend</span>
+              <span className="font-semibold text-ink-secondary">
+                {isApiConnected ? 'FastAPI /api/v1 \u00b7 live' : 'Simulation mode'}
+              </span>
+              <span className="text-ink-faint">\u00b7 {apiResponseTimeMs}ms</span>
+              <button
+                onClick={() => setShowQuoteDebug((prev) => !prev)}
+                className={`ml-auto rounded border px-2 py-0.5 transition-colors ${
+                  showQuoteDebug
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : 'border-white/[0.08] bg-white/[0.03] text-ink-muted hover:text-ink'
+                }`}
+                aria-pressed={showQuoteDebug}
+              >
+                Quote diagnostics
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Dev-Only Quote Provenance Debug Panel */}
         {showQuoteDebug && (
@@ -1303,8 +1355,8 @@ export const Dashboard: React.FC = () => {
           {/* 1. DASHBOARD TAB — atomic snapshot, single fetch, fixed section order */}
           {currentTab === 'dashboard' && (
             <div className="grid w-full grid-cols-12 gap-4">
-              {/* Top row: account snapshot metric cards */}
-              <div className="col-span-12 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+              {/* Top row: account snapshot metric cards (2x2, roomy) */}
+              <div className="col-span-12 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5">
                 <KPICard
                   label="Balance"
                   value={formatCurrency(account.balance)}
@@ -1380,9 +1432,28 @@ export const Dashboard: React.FC = () => {
                 />
               </GlassCard>
 
-              {/* Chart panel (lightweight-charts container untouched) */}
-              <GlassCard id="chart-section" className="col-span-12" glowColor="cyan">
-                {renderChartPanel()}
+              {/* Chart lives on /charts. This card is a single, quiet entry point. */}
+              <GlassCard className="col-span-12" glowColor="cyan">
+                <Link
+                  to="/charts"
+                  className="flex min-w-0 flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neon-lavender/20 bg-neon-violet/10 text-neon-lavender">
+                      <CandlestickChart className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">Open chart workspace</p>
+                      <p className="truncate text-xs text-ink-muted">
+                        Candles, EMAs, structure and open-position overlays on a full-width canvas.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 font-mono text-[11px] text-ink-secondary">
+                    View charts
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </Link>
               </GlassCard>
 
               {/* Realized performance from snapshot trades */}
@@ -1395,18 +1466,8 @@ export const Dashboard: React.FC = () => {
                 />
               </GlassCard>
 
-              {/* Macro risk monitor */}
-              <GlassCard className="col-span-12">
-                <NewsRiskMonitor
-                  news={news}
-                  riskStatus={riskStatus}
-                  appConfig={appConfig}
-                  isLoading={isInitialLoading}
-                  isSyncingCalendar={isSyncingCalendar}
-                  onToggleBlackout={handleToggleBlackout}
-                  onSyncCalendar={handleSyncNews}
-                />
-              </GlassCard>
+              {/* News & macro risk deliberately omitted from the dashboard.
+                  It stays available on the dedicated News & Risk tab. */}
 
               {/* Admin-only daemon settings */}
               {isAdmin && (
@@ -1439,10 +1500,10 @@ export const Dashboard: React.FC = () => {
             </div>
           )}
 
-          {/* 2. DEDICATED SIGNALS TAB */}
+          {/* 2. SIGNALS TAB — full-width, scannable feed (chart lives on /charts) */}
           {currentTab === 'signals' && (
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-4 lg:gap-6 w-full min-w-0">
-              <GlassCard className="order-1 w-full min-w-0" glowColor="green">
+            <div className="w-full min-w-0">
+              <GlassCard className="w-full min-w-0" glowColor="green">
                 <SignalMatrix
                   signals={signals}
                   livePrices={livePrices}
@@ -1451,7 +1512,7 @@ export const Dashboard: React.FC = () => {
                   appConfig={appConfig}
                   quote={latestQuote}
                   onToggleNotify={handleToggleNotify}
-                  onSelectSignalForChart={handleSelectSignalForChart}
+                  onSelectSignalForChart={handleOpenChart}
                   onTriggerScan={handleScanMarkets}
                   executedSymbols={positions.map((p) => p.symbol)}
                   assetFilter={assetFilter}
@@ -1459,16 +1520,22 @@ export const Dashboard: React.FC = () => {
                   orbPaperData={orbPaperData}
                 />
               </GlassCard>
-              <GlassCard id="chart-section" className="order-2 w-full min-w-0" glowColor="cyan">
+            </div>
+          )}
+
+          {/* 2b. CHARTS TAB — the whole chart surface, full width */}
+          {currentTab === 'charts' && (
+            <div className="w-full min-w-0">
+              <GlassCard className="w-full min-w-0" glowColor="cyan">
                 {renderChartPanel()}
               </GlassCard>
             </div>
           )}
 
-          {/* 3. DEDICATED POSITIONS TAB */}
+          {/* 3. DEDICATED POSITIONS TAB — ledger only; charts live on /charts */}
           {currentTab === 'positions' && (
-            <div className="grid grid-cols-12 gap-4 w-full">
-              <GlassCard className="col-span-12 lg:col-span-7">
+            <div className="w-full min-w-0">
+              <GlassCard className="w-full min-w-0">
                 <ActivePositionsTable
                   positions={positions}
                   closedTrades={closedTrades}
@@ -1476,9 +1543,6 @@ export const Dashboard: React.FC = () => {
                   isLoading={isInitialLoading}
                   onClosePosition={handleClosePosition}
                 />
-              </GlassCard>
-              <GlassCard id="chart-section" className="col-span-12 lg:col-span-5" glowColor="cyan">
-                {renderChartPanel()}
               </GlassCard>
             </div>
           )}

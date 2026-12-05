@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CandlestickChart,
   Cpu,
   ExternalLink,
   LayoutDashboard,
@@ -71,6 +72,11 @@ const buildGroups = (
           icon: Zap,
           badge: signalsCount > 0 ? `${signalsCount}` : null,
           badgeClass: 'border-profit/25 bg-profit/10 text-profit-bright',
+        },
+        {
+          id: 'charts' as NavigationTab,
+          label: 'Charts',
+          icon: CandlestickChart,
         },
         {
           id: 'positions' as NavigationTab,
