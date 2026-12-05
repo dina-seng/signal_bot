@@ -1,16 +1,22 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  LayoutDashboard,
-  Zap,
-  Briefcase,
-  Newspaper,
+  Activity,
   Bell,
-  Send,
-  Cpu,
-  Shield,
+  BookOpen,
+  Briefcase,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  Cpu,
+  ExternalLink,
+  LayoutDashboard,
+  Newspaper,
+  Send,
+  ShieldCheck,
   X,
+  Zap,
 } from 'lucide-react';
 import { NavigationTab } from '../types';
 
@@ -23,55 +29,91 @@ export interface SidebarProps {
   isApiConnected?: boolean;
   isScannerRunning?: boolean;
   isAdmin?: boolean;
+  /** Desktop collapse state (icon-only rail). */
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
   /** Drawer variant (mobile overlay): labels always visible, nav taps close the drawer. */
   isDrawer?: boolean;
   onCloseMobile?: () => void;
 }
 
-const navItemsFor = (
+interface NavItem {
+  id?: NavigationTab;
+  to?: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  badge?: string | null;
+  badgeClass?: string;
+}
+
+interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
+const buildGroups = (
   signalsCount: number,
   positionsCount: number,
   isBlackout: boolean,
   isAdmin: boolean
-) => [
-  {
-    id: 'dashboard' as NavigationTab,
-    label: 'Dashboard',
-    icon: LayoutDashboard,
-    badge: null as string | null,
-    badgeColor: '',
-  },
-  {
-    id: 'signals' as NavigationTab,
-    label: 'Signals',
-    icon: Zap,
-    badge: signalsCount > 0 ? `${signalsCount}` : null,
-    badgeColor: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25',
-  },
-  {
-    id: 'positions' as NavigationTab,
-    label: 'Positions',
-    icon: Briefcase,
-    badge: positionsCount > 0 ? `${positionsCount}` : null,
-    badgeColor: 'bg-sky-500/10 text-sky-400 border-sky-500/25',
-  },
-  {
-    id: 'news' as NavigationTab,
-    label: 'News & Risk',
-    icon: Newspaper,
-    badge: isBlackout ? 'BLACKOUT' : 'SAFE',
-    badgeColor: isBlackout
-      ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
-      : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25',
-  },
-  {
-    id: 'settings' as NavigationTab,
-    label: 'Daemon Settings',
-    icon: Bell,
-    badge: isAdmin ? 'ADMIN' : null as string | null,
-    badgeColor: 'bg-amber-500/10 text-amber-400 border-amber-500/25',
-  },
-].filter((item) => item.id !== 'settings' || isAdmin);
+): NavGroup[] =>
+  [
+    {
+      label: 'Overview',
+      items: [{ id: 'dashboard' as NavigationTab, label: 'Dashboard', icon: LayoutDashboard }],
+    },
+    {
+      label: 'Trading',
+      items: [
+        {
+          id: 'signals' as NavigationTab,
+          label: 'Signals',
+          icon: Zap,
+          badge: signalsCount > 0 ? `${signalsCount}` : null,
+          badgeClass: 'border-profit/25 bg-profit/10 text-profit-bright',
+        },
+        {
+          id: 'positions' as NavigationTab,
+          label: 'Positions',
+          icon: Briefcase,
+          badge: positionsCount > 0 ? `${positionsCount}` : null,
+          badgeClass: 'border-neon-lavender/25 bg-neon-violet/10 text-neon-lavender',
+        },
+      ],
+    },
+    {
+      label: 'Research',
+      items: [
+        {
+          id: 'news' as NavigationTab,
+          label: 'News & Risk',
+          icon: Newspaper,
+          badge: isBlackout ? 'BLACKOUT' : 'SAFE',
+          badgeClass: isBlackout
+            ? 'border-loss/30 bg-loss/12 text-loss-bright'
+            : 'border-profit/25 bg-profit/10 text-profit-bright',
+        },
+        { to: '/journal', label: 'Trade Journal', icon: BookOpen },
+      ],
+    },
+    {
+      label: 'Account',
+      items: [
+        ...(isAdmin
+          ? [
+              {
+                id: 'settings' as NavigationTab,
+                label: 'Daemon Settings',
+                icon: Bell,
+                badge: 'ADMIN',
+                badgeClass: 'border-amber-400/25 bg-amber-400/10 text-amber-300',
+              },
+            ]
+          : []),
+        { to: '/', label: 'Public Site', icon: ExternalLink },
+      ],
+    },
+  ];
 
 /**
  * Shared sidebar body. Rendered inside the persistent rail (tablet/desktop)
@@ -86,16 +128,28 @@ export const SidebarContent: React.FC<SidebarProps> = ({
   isApiConnected = false,
   isScannerRunning = false,
   isAdmin = false,
+  isCollapsed = false,
+  onToggleCollapse,
   isDrawer = false,
   onCloseMobile,
 }) => {
   const [isTelemetryOpen, setIsTelemetryOpen] = useState<boolean>(true);
 
-  // At the 64px tablet rail, text is only revealed while the rail is hovered/focused.
-  const showLabel = isDrawer ? '' : 'hidden lg:inline md:group-hover:inline md:group-focus-within:inline';
-  const showBlock = isDrawer ? '' : 'hidden lg:block md:group-hover:block md:group-focus-within:block';
+  // On the collapsed desktop rail and the hover-collapsed tablet rail, text is
+  // revealed on hover/focus. Drawers are always fully expanded.
+  const railOnly = !isDrawer && isCollapsed;
+  const labelVisibility = isDrawer
+    ? ''
+    : railOnly
+    ? 'hidden md:group-hover:inline md:group-focus-within:inline'
+    : 'hidden md:inline';
+  const blockVisibility = isDrawer
+    ? ''
+    : railOnly
+    ? 'hidden md:group-hover:block md:group-focus-within:block'
+    : 'hidden md:block';
 
-  const navItems = navItemsFor(signalsCount, positionsCount, isBlackout, isAdmin);
+  const groups = buildGroups(signalsCount, positionsCount, isBlackout, isAdmin);
 
   const handleNav = (tab: NavigationTab) => {
     onTabChange(tab);
@@ -105,138 +159,193 @@ export const SidebarContent: React.FC<SidebarProps> = ({
   return (
     <div className="flex h-full w-full min-w-0 flex-col justify-between">
       <div className="min-w-0">
-        {/* Top Branding */}
+        {/* Branding */}
         <div
-          className={`flex items-center justify-between border-b border-white/10 py-3.5 ${
-            isDrawer ? 'px-4' : 'px-4 md:px-3 md:justify-center lg:justify-between lg:px-4 md:group-hover:justify-between md:group-focus-within:justify-between'
+          className={`flex items-center justify-between gap-2 border-b border-white/[0.07] py-3.5 ${
+            isDrawer ? 'px-4' : 'px-3 md:justify-center'
+          } ${!isDrawer && !railOnly ? 'md:justify-between md:px-4' : ''} ${
+            !isDrawer && railOnly ? 'md:group-hover:justify-between md:group-focus-within:justify-between' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 shrink-0 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center">
-              <Shield className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div className={`min-w-0 ${showBlock}`}>
-              <span className="text-sm font-bold tracking-tight text-white block leading-tight whitespace-nowrap">
-                Quant<span className="text-emerald-400">View</span>
+          <Link
+            to="/"
+            className="flex min-w-0 items-center gap-2.5"
+            title="QuantView home"
+            onClick={() => isDrawer && onCloseMobile?.()}
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-neon-lavender/25 bg-neon-violet/15 text-neon-lavender shadow-glow-violet">
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+            <span className={`min-w-0 ${blockVisibility}`}>
+              <span className="block whitespace-nowrap text-sm font-semibold leading-tight tracking-tight text-ink">
+                QUANT<span className="text-neon-lavender">VIEW</span>
               </span>
-              <span className="text-[9px] font-mono tracking-wider text-zinc-500 uppercase whitespace-nowrap">
-                Institutional Desk
+              <span className="block whitespace-nowrap font-mono text-[9px] uppercase tracking-micro text-ink-faint">
+                Institutional desk
               </span>
-            </div>
-          </div>
+            </span>
+          </Link>
 
           {isDrawer && (
             <button
               onClick={onCloseMobile}
-              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl bg-white/5 text-zinc-400 hover:text-white border border-white/10 transition-colors cursor-pointer touch-manipulation"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-ink-secondary transition-colors hover:text-ink"
               aria-label="Close navigation sidebar"
             >
-              <X className="w-4 h-4" />
+              <X className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        {/* Nav Items with 44px minimum touch targets */}
-        <nav className="p-3 space-y-1.5">
-          <div className={`px-2.5 pt-2 pb-1 text-[9px] font-mono tracking-wider text-zinc-500 uppercase font-semibold whitespace-nowrap ${showBlock}`}>
-            Trading Desk
-          </div>
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = currentTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleNav(item.id)}
-                title={item.label}
-                aria-current={isActive ? 'page' : undefined}
-                className={`w-full flex min-h-[44px] items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer touch-manipulation ${
-                  isDrawer ? '' : 'md:justify-center lg:justify-between md:group-hover:justify-between md:group-focus-within:justify-between'
-                } ${
-                  isActive
-                    ? 'bg-white/10 text-white border border-white/15 shadow-sm'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/5'
-                }`}
+        {/* Grouped navigation */}
+        <nav className="scrollbar-none space-y-4 overflow-y-auto p-2.5" aria-label="Main sections">
+          {groups.map((group) => (
+            <div key={group.label}>
+              <div
+                className={`px-2.5 pb-1.5 font-mono text-[9px] font-semibold uppercase tracking-micro text-ink-faint whitespace-nowrap ${blockVisibility}`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-emerald-400' : 'text-zinc-500'
-                    }`}
-                  />
-                  <span className={`whitespace-nowrap ${showLabel}`}>{item.label}</span>
-                </div>
+                {group.label}
+              </div>
 
-                {item.badge !== null && (
-                  <span
-                    className={`px-2 py-0.5 text-[9px] font-mono font-semibold rounded-full border shrink-0 ${showLabel} ${item.badgeColor}`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = item.id ? currentTab === item.id : false;
+                  const itemClass = `relative isolate flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 touch-manipulation ${
+                    isDrawer ? '' : 'md:justify-center'
+                  } ${!isDrawer && !railOnly ? 'md:justify-start' : ''} ${
+                    !isDrawer && railOnly
+                      ? 'md:group-hover:justify-between md:group-focus-within:justify-between'
+                      : ''
+                  } ${
+                    isActive
+                      ? 'bg-neon-violet/[0.14] text-ink shadow-[inset_0_0_0_1px_rgba(167,139,250,0.18)]'
+                      : 'text-ink-secondary hover:bg-white/[0.04] hover:text-ink'
+                  }`;
+
+                  const contents = (
+                    <>
+                      {isActive && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-y-1.5 left-0 w-[2px] rounded-full bg-neon-violet shadow-[0_0_10px_rgba(124,58,237,0.9)]"
+                        />
+                      )}
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 transition-colors ${
+                            isActive ? 'text-neon-lavender' : 'text-ink-faint'
+                          }`}
+                        />
+                        <span className={`truncate whitespace-nowrap ${labelVisibility}`}>
+                          {item.label}
+                        </span>
+                      </span>
+
+                      {item.badge && (
+                        <span
+                          className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9px] font-semibold ${labelVisibility} ${item.badgeClass ?? 'border-white/10 bg-white/[0.04] text-ink-muted'}`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </>
+                  );
+
+                  if (item.to) {
+                    return (
+                      <Link
+                        key={item.label}
+                        to={item.to}
+                        title={item.label}
+                        className={itemClass}
+                        onClick={() => isDrawer && onCloseMobile?.()}
+                      >
+                        {contents}
+                      </Link>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => item.id && handleNav(item.id)}
+                      title={item.label}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={itemClass}
+                    >
+                      {contents}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
       </div>
 
-      {/* Bottom System Telemetry (hidden when the tablet rail is collapsed) */}
+      {/* Footer: environment status + desktop collapse */}
       <div
-        className={`p-3 border-t border-white/10 bg-zinc-950/80 ${
-          isDrawer ? '' : 'hidden lg:block md:group-hover:block md:group-focus-within:block'
+        className={`border-t border-white/[0.07] bg-void/40 p-2.5 ${
+          isDrawer ? '' : 'hidden md:block'
         }`}
       >
-        <div className="flex items-center justify-between pb-1.5">
-          <span className="text-[9px] font-mono uppercase tracking-wider text-zinc-500 font-semibold px-1 whitespace-nowrap">
-            System Telemetry
-          </span>
-          <button
-            onClick={() => setIsTelemetryOpen((prev) => !prev)}
-            className="flex min-h-[32px] min-w-[32px] items-center justify-center p-1 rounded text-zinc-400 hover:text-white cursor-pointer lg:hidden"
-            aria-label="Toggle telemetry details"
+        <div className="flex items-center justify-between gap-1 pb-1.5">
+          <span
+            className={`px-1 font-mono text-[9px] font-semibold uppercase tracking-micro text-ink-faint whitespace-nowrap ${blockVisibility}`}
           >
-            {isTelemetryOpen ? (
-              <ChevronUp className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronDown className="w-3.5 h-3.5" />
-            )}
-          </button>
+            Environment
+          </span>
+          {isDrawer ? (
+            <button
+              onClick={() => setIsTelemetryOpen((prev) => !prev)}
+              className="flex min-h-[28px] min-w-[28px] items-center justify-center rounded text-ink-muted hover:text-ink"
+              aria-label="Toggle environment details"
+              aria-expanded={isTelemetryOpen}
+            >
+              {isTelemetryOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+          ) : (
+            <button
+              onClick={onToggleCollapse}
+              className="hidden min-h-[28px] min-w-[28px] items-center justify-center rounded text-ink-faint transition-colors hover:text-ink lg:flex"
+              aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {isCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
+            </button>
+          )}
         </div>
 
-        <div className={`space-y-2 transition-all duration-200 ${isTelemetryOpen ? 'block' : 'hidden lg:block'}`}>
-          <div className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 space-y-1 font-mono text-[10px]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-zinc-300 font-medium whitespace-nowrap">
-                <Send className="w-3 h-3 text-cyan-400 shrink-0" />
-                Telegram Bot
-              </span>
-              <span
-                className={`flex items-center gap-1 font-bold shrink-0 ${
-                  isApiConnected ? 'text-emerald-400' : 'text-amber-400'
-                }`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isApiConnected ? 'bg-emerald-400' : 'bg-amber-400'
-                  }`}
-                />
-                {isApiConnected ? 'ONLINE' : 'STANDBY'}
-              </span>
-            </div>
-            <p className="text-zinc-500 truncate text-[9px]">@signalTheBEST_bot</p>
-          </div>
-
-          <div className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400">
-            <span className="flex items-center gap-1.5 whitespace-nowrap">
-              <Cpu className="w-3 h-3 text-zinc-500 shrink-0" />
-              XAU/USD &bull; Long-Only
+        <div className={`space-y-1.5 ${isTelemetryOpen ? 'block' : 'hidden md:block'}`}>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[10px]">
+            <span className="flex items-center gap-1.5 whitespace-nowrap text-ink-secondary">
+              <Send className="h-3 w-3 shrink-0 text-neon-lavender" />
+              <span className={labelVisibility}>Telegram</span>
             </span>
             <span
-              className={`font-semibold shrink-0 ${
-                isScannerRunning ? 'text-emerald-400' : isApiConnected ? 'text-zinc-300' : 'text-zinc-500'
+              className={`flex shrink-0 items-center gap-1 font-bold ${isApiConnected ? 'text-profit-bright' : 'text-amber-400'}`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${isApiConnected ? 'bg-profit' : 'bg-amber-400'}`} />
+              <span className={labelVisibility}>{isApiConnected ? 'ONLINE' : 'STANDBY'}</span>
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[10px] text-ink-muted">
+            <span className="flex items-center gap-1.5 whitespace-nowrap">
+              <Cpu className="h-3 w-3 shrink-0 text-ink-faint" />
+              <span className={labelVisibility}>XAU/USD</span>
+            </span>
+            <span
+              className={`shrink-0 font-semibold ${
+                isScannerRunning ? 'text-profit-bright' : isApiConnected ? 'text-ink-secondary' : 'text-ink-faint'
               }`}
             >
-              {isScannerRunning ? 'ACTIVE' : isApiConnected ? 'READY' : 'OFFLINE'}
+              <span className={labelVisibility}>
+                {isScannerRunning ? 'ACTIVE' : isApiConnected ? 'READY' : 'OFFLINE'}
+              </span>
+              {isScannerRunning && <Activity className="h-3 w-3 animate-pulse text-profit" />}
             </span>
           </div>
         </div>
@@ -247,17 +356,25 @@ export const SidebarContent: React.FC<SidebarProps> = ({
 
 /**
  * Persistent sidebar:
- *  - Desktop (>= lg): fixed 240px, always visible.
- *  - Tablet (md..lg): 64px icon-only rail that expands to 240px on hover/focus.
+ *  - Desktop (>= lg): 248px expanded, 72px collapsed (persisted by the parent).
+ *  - Tablet (md..lg): 72px icon rail that expands to 248px on hover/focus.
  *  - Mobile (< md): hidden; rendered on demand by MobileMenu.
  */
-export const Sidebar: React.FC<SidebarProps> = (props) => {
+export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed = false, ...props }) => {
   return (
     <aside
-      className="group fixed top-0 bottom-0 left-0 z-50 hidden md:flex w-16 lg:w-[240px] md:hover:w-[240px] md:focus-within:w-[240px] flex-col overflow-hidden bg-[#030014]/95 backdrop-blur-xl border-r border-white/10 transition-[width] duration-300 ease-in-out"
+      className={`group fixed inset-y-0 left-0 z-50 hidden flex-col overflow-hidden border-r border-white/[0.07] bg-midnight/90 backdrop-blur-2xl transition-[width] duration-300 ease-smooth md:flex ${
+        isCollapsed
+          ? 'w-[72px] md:group-hover:w-[248px] md:group-focus-within:w-[248px] lg:hover:w-[72px] lg:focus-within:w-[72px] lg:w-[72px]'
+          : 'w-[72px] md:group-hover:w-[248px] md:group-focus-within:w-[248px] lg:w-[248px] lg:hover:w-[248px]'
+      }`}
       aria-label="Main navigation"
     >
-      <SidebarContent {...props} isDrawer={false} />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 w-px bg-gradient-to-b from-transparent via-neon-lavender/20 to-transparent"
+      />
+      <SidebarContent {...props} isCollapsed={isCollapsed} isDrawer={false} />
     </aside>
   );
 };

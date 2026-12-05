@@ -15,7 +15,6 @@ import {
   TrendingDown,
 } from 'lucide-react';
 import { PerformanceStats, EquityDataPoint, AccountSummary, ClosedTrade } from '../types';
-import { equityHistoryData } from '../data/mockData';
 import { KPICard } from './KPICard';
 import { AppConfig } from '../services/api';
 
@@ -41,8 +40,9 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
 
   // Dynamically compute equity curve data from real account and closed trades
   const chartData = React.useMemo<EquityDataPoint[]>(() => {
+    // No account snapshot yet: render an honest empty series, never a mock curve.
     if (!account) {
-      return equityHistoryData[activeTimeframe];
+      return [];
     }
 
     const currentBal = account.balance;
@@ -271,8 +271,8 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
           delta={computedWinRate !== null && stats.winRateDelta !== 0 ? `+${stats.winRateDelta}%` : undefined}
           deltaType="positive"
           icon={Trophy}
-          iconColor="text-emerald-400"
-          iconBg="bg-emerald-500/10 border-emerald-500/20"
+          iconColor="text-profit"
+          iconBg="bg-profit/10 border-profit/20"
           subLabel="Sample size"
           subValue={`n = ${sampleSize} trades`}
           tooltip="Percentage of closed positions resulting in net positive profit"
@@ -285,8 +285,8 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
           delta={sampleSize > 0 && stats.profitFactorDelta !== 0 ? `+${stats.profitFactorDelta}` : undefined}
           deltaType="positive"
           icon={Scale}
-          iconColor="text-cyan-400"
-          iconBg="bg-cyan-500/10 border-cyan-500/20"
+          iconColor="text-neon-lavender"
+          iconBg="bg-neon-violet/10 border-neon-lavender/20"
           subLabel="Metric"
           subValue="Gross Win / Gross Loss"
           tooltip="Gross institutional profits divided by gross losses"
@@ -300,8 +300,8 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
           deltaLabel="this cycle"
           deltaType="neutral"
           icon={Hash}
-          iconColor="text-indigo-400"
-          iconBg="bg-indigo-500/10 border-indigo-500/20"
+          iconColor="text-ink-secondary"
+          iconBg="bg-white/[0.05] border-white/10"
           subLabel="Expectancy"
           subValue={expectancyDisplay}
           tooltip="Total closed market executions and mathematical pip expectancy"
@@ -314,8 +314,8 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
           delta={realMaxDrawdown !== null && stats.maxDrawdownDelta !== 0 ? `${stats.maxDrawdownDelta}%` : undefined}
           deltaType={realMaxDrawdown === null ? 'neutral' : (realMaxDrawdown > 5 ? 'negative' : 'positive')}
           icon={TrendingDown}
-          iconColor={realMaxDrawdown === null ? 'text-zinc-400' : (realMaxDrawdown > 5 ? 'text-rose-400' : 'text-emerald-400')}
-          iconBg={realMaxDrawdown === null ? 'bg-white/5 border-white/10' : (realMaxDrawdown > 5 ? 'bg-rose-500/10 border-rose-500/20' : 'bg-emerald-500/10 border-emerald-500/20')}
+          iconColor={realMaxDrawdown === null ? 'text-ink-secondary' : (realMaxDrawdown > 5 ? 'text-loss-bright' : 'text-profit')}
+          iconBg={realMaxDrawdown === null ? 'bg-white/[0.05] border-white/10' : (realMaxDrawdown > 5 ? 'bg-loss/10 border-loss/20' : 'bg-profit/10 border-profit/20')}
           subLabel="Sharpe Ratio"
           subValue={sampleSize > 0 && stats.sharpeRatio != null ? (typeof stats.sharpeRatio === 'number' ? stats.sharpeRatio.toFixed(2) : stats.sharpeRatio) : '—'}
           tooltip="Peak-to-trough equity decline with risk-adjusted Sharpe ratio"
@@ -323,21 +323,21 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
       </div>
 
       {/* Equity Curve Area Chart - Responsive Fluid Container */}
-      <div className="relative min-w-0 w-full overflow-hidden rounded-2xl bg-zinc-900/40 backdrop-blur-md border border-white/10 p-4 sm:p-5 lg:p-6 shadow-2xl transition-all duration-300">
+      <div className="relative w-full min-w-0 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0d0918] p-4 shadow-[inset_0_1px_0_rgba(245,243,255,0.04)] transition-all duration-300 sm:p-5 lg:p-6">
         {/* Subtle top edge highlight */}
-        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent" />
+        <div className="absolute inset-x-0 top-0 h-px bg-violet-hairline" />
 
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-white/10 min-w-0">
+        <div className="flex min-w-0 flex-col gap-3 border-b border-white/[0.06] pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-semibold text-white tracking-wide truncate">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate text-sm font-semibold tracking-tight text-ink">
                 {hasInitialBalance ? 'Portfolio Equity Trajectory' : 'Cumulative P&L Trajectory'}
               </h2>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono uppercase bg-white/5 text-zinc-400 border border-white/10 shrink-0">
+              <span className="glass-pill shrink-0 font-mono text-[9px]">
                 {hasInitialBalance ? 'Mark-to-Market' : 'Cumulative P&L ($)'}
               </span>
             </div>
-            <p className="text-xs text-zinc-400 mt-1 font-sans line-clamp-1 sm:line-clamp-none">
+            <p className="mt-1 line-clamp-1 font-sans text-xs text-ink-muted sm:line-clamp-none">
               {hasInitialBalance
                 ? 'Walk-forward institutional equity curve with continuous floating drawdown estimation'
                 : 'Walk-forward cumulative profit and loss trajectory ($) starting from zero'}
@@ -345,15 +345,15 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
           </div>
 
           {/* Timeframe selector pill */}
-          <div className="flex items-center p-1 rounded-xl bg-zinc-950/60 border border-white/10 shrink-0 self-start sm:self-auto">
+          <div className="flex shrink-0 items-center self-start rounded-xl border border-white/[0.08] bg-void/60 p-1 sm:self-auto">
             {(['1W', '1M', '3M', 'ALL'] as TimeframeKey[]).map((tf) => (
               <button
                 key={tf}
                 onClick={() => setActiveTimeframe(tf)}
-                className={`min-h-[44px] sm:min-h-0 px-3 py-1 text-xs font-mono font-medium rounded-lg transition-all cursor-pointer ${
+                className={`min-h-[44px] rounded-lg px-3 py-1 font-mono text-xs font-medium transition-all duration-200 sm:min-h-0 ${
                   activeTimeframe === tf
-                    ? 'bg-white/15 text-white shadow-sm border border-white/10'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/5'
+                    ? 'border border-neon-lavender/25 bg-neon-violet/20 text-ink shadow-inner'
+                    : 'border border-transparent text-ink-muted hover:bg-white/[0.04] hover:text-ink'
                 }`}
               >
                 {tf}
@@ -364,6 +364,13 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
 
         {/* Chart Canvas */}
         <div className="h-64 sm:h-72 w-full pt-4 min-w-0 overflow-hidden">
+          {chartData.length === 0 ? (
+            <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-white/[0.08] bg-[#0d0918] px-4 text-center">
+              <p className="font-mono text-xs text-ink-muted">
+                No equity data available yet. Numbers appear once the account snapshot and closed trades load.
+              </p>
+            </div>
+          ) : (
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData} margin={{ top: 8, right: 12, left: !hasInitialBalance ? 10 : 0, bottom: 0 }}>
               <defs>
@@ -372,22 +379,22 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
                   <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
                 </linearGradient>
                 <linearGradient id="balanceGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.12} />
-                  <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
+                  <stop offset="5%" stopColor="#A78BFA" stopOpacity={0.12} />
+                  <stop offset="95%" stopColor="#A78BFA" stopOpacity={0.0} />
                 </linearGradient>
               </defs>
 
-              <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(167,139,250,0.09)" vertical={false} />
 
               <XAxis
                 dataKey="timestamp"
-                stroke="#71717a"
+                stroke="#7E7394"
                 fontSize={10}
                 tickLine={false}
                 fontFamily="JetBrains Mono"
               />
               <YAxis
-                stroke="#71717a"
+                stroke="#7E7394"
                 fontSize={10}
                 tickLine={false}
                 axisLine={false}
@@ -400,7 +407,7 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
                         value: 'Cumulative P&L ($)',
                         angle: -90,
                         position: 'insideLeft',
-                        fill: '#71717a',
+                        fill: '#7E7394',
                         fontSize: 10,
                         fontFamily: 'JetBrains Mono',
                         style: { textAnchor: 'middle' },
@@ -414,24 +421,24 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
                   if (active && payload && payload.length) {
                     const data = payload[0].payload as EquityDataPoint;
                     return (
-                      <div className="p-3 bg-zinc-950/90 border border-white/15 rounded-xl shadow-2xl font-mono text-xs backdrop-blur-md">
-                        <p className="text-zinc-400 font-medium mb-1.5 border-b border-white/10 pb-1">{label}</p>
+                      <div className="rounded-xl border border-white/10 bg-deep-violet/95 p-3 font-mono text-xs shadow-2xl backdrop-blur-md">
+                        <p className="mb-1.5 border-b border-white/10 pb-1 font-medium text-ink-muted">{label}</p>
                         <div className="space-y-1.5 text-[11px]">
-                          <div className="flex items-center justify-between gap-4 text-emerald-400">
+                          <div className="flex items-center justify-between gap-4 text-profit-bright">
                             <span>{hasInitialBalance ? 'Equity:' : 'Cumulative Equity:'}</span>
-                            <span className="font-semibold text-white">
+                            <span className="font-semibold text-ink">
                               ${data.equity.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-4 text-sky-400">
+                          <div className="flex items-center justify-between gap-4 text-neon-lavender">
                             <span>{hasInitialBalance ? 'Balance:' : 'Realized P&L:'}</span>
-                            <span className="font-semibold text-white">
+                            <span className="font-semibold text-ink">
                               ${data.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-4 text-zinc-400 border-t border-white/10 pt-1">
+                          <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-1 text-ink-muted">
                             <span>Drawdown:</span>
-                            <span className="text-rose-400 font-semibold">
+                            <span className="font-semibold text-loss-bright">
                               {data.drawdown > 0 ? `-${data.drawdown}%` : '0.0%'}
                             </span>
                           </div>
@@ -446,37 +453,40 @@ export const PerformanceDashboard: React.FC<PerformanceDashboardProps> = ({
               <Area
                 type="monotone"
                 dataKey="equity"
-                stroke="#10b981"
+                stroke="#10B981"
                 strokeWidth={2}
                 fillOpacity={1}
                 fill="url(#equityGradient)"
+                isAnimationActive={false}
               />
               <Area
                 type="monotone"
                 dataKey="balance"
-                stroke="#38bdf8"
+                stroke="#A78BFA"
                 strokeWidth={1.5}
                 strokeDasharray="4 4"
                 fillOpacity={1}
                 fill="url(#balanceGradient)"
+                isAnimationActive={false}
               />
             </AreaChart>
           </ResponsiveContainer>
+          )}
         </div>
 
         {/* Legend */}
-        <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs font-mono text-zinc-400">
+        <div className="flex flex-col gap-2 border-t border-white/[0.06] pt-3 font-mono text-[10px] text-ink-muted sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-0.5 bg-emerald-400 rounded-full inline-block" />
-              <span className="text-zinc-300">{hasInitialBalance ? 'Live Equity' : 'Cumulative Equity'}</span>
+              <span className="inline-block h-0.5 w-2.5 rounded-full bg-profit" />
+              <span className="text-ink-secondary">{hasInitialBalance ? 'Live Equity' : 'Cumulative Equity'}</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-0.5 bg-sky-400 border-dashed rounded-full inline-block" />
-              <span className="text-zinc-300">{hasInitialBalance ? 'Closed Balance' : 'Realized P&L'}</span>
+              <span className="inline-block h-0.5 w-2.5 rounded-full border-dashed bg-neon-lavender" />
+              <span className="text-ink-secondary">{hasInitialBalance ? 'Closed Balance' : 'Realized P&L'}</span>
             </div>
           </div>
-          <span className="text-[11px] text-zinc-500">
+          <span className="text-ink-faint">
             Source: FastAPI Paper Database &bull; {activeSymbolsLabel}
           </span>
         </div>

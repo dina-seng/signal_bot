@@ -13,6 +13,7 @@ from app.models.paper import VirtualAccount, PaperTrade, AccountTransaction
 from app.models.api_usage import ApiUsage
 from app.models.user import User, LoginToken
 from app.models.orb_shadow import OrbShadowBar, OrbShadowTrade
+from app.models.journal import TradeJournal
 
 __all__ = [
     "Base",
@@ -35,4 +36,5 @@ __all__ = [
     "LoginToken",
     "OrbShadowBar",
     "OrbShadowTrade",
+    "TradeJournal",
 ]

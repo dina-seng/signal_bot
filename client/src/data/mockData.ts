@@ -15,6 +15,7 @@ export const initialAccountSummary: AccountSummary = {
   equity: 0,
   unrealizedPnl: 0,
   unrealizedPnlPercent: 0,
+  realizedPnl: 0,
   marginUsed: 0,
   marginAvailable: 0,
   marginLevelPercent: 0,

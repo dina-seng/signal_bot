@@ -65,8 +65,8 @@ const ENTRY = 2427.0;
 const STOP = 2428.8;
 const TARGET = 2422.7;
 
-const GREEN = '#26a69a';
-const RED = '#ef5350';
+const GREEN = '#10B981';
+const RED = '#F43F5E';
 
 const zoneX = (from: number, to: number) => candleX(from) - 2;
 const zoneW = (from: number, to: number) => candleX(to) + BODY_W + 2 - zoneX(from, to);
@@ -125,22 +125,22 @@ export const SmcChartPreview: React.FC = () => {
         className="absolute -inset-6 rounded-[2rem] bg-[radial-gradient(ellipse_at_60%_20%,rgba(124,58,237,0.16),transparent_65%)] blur-2xl"
       />
 
-      <div className="relative rounded-xl border border-white/5 bg-[#131722] shadow-[0_30px_80px_-24px_rgba(0,0,0,0.9)] overflow-hidden">
+      <div className="glass-chart relative overflow-hidden">
         {/* Panel header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/5">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="text-sm font-semibold text-white tracking-tight">XAU/USD</span>
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono text-slate-400 border border-white/10 bg-white/[0.03]">
+            <span className="text-sm font-semibold tracking-tight text-ink">XAU/USD</span>
+            <span className="rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
               15m
             </span>
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-slate-500">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#26a69a]" />
+            <span className="hidden items-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-ink-muted sm:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-profit" />
               Live structure
             </span>
           </div>
           <div className="flex items-center gap-2.5">
-            <span className="font-mono text-sm text-slate-200 tabular-nums">2,418.60</span>
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono text-[#26a69a] bg-[#26a69a]/10 border border-[#26a69a]/20">
+            <span className="font-mono text-sm tabular-nums text-ink">2,418.60</span>
+            <span className="rounded border border-profit/20 bg-profit/10 px-1.5 py-0.5 font-mono text-[10px] text-profit-bright">
               +0.42%
             </span>
           </div>
@@ -174,8 +174,8 @@ export const SmcChartPreview: React.FC = () => {
                 <stop offset="100%" stopColor="#7c3aed" stopOpacity="0.06" />
               </linearGradient>
               <linearGradient id="sweep-fade" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor="#06b6d4" stopOpacity="0.15" />
-                <stop offset="100%" stopColor="#06b6d4" stopOpacity="0.7" />
+                <stop offset="0%" stopColor="#A78BFA" stopOpacity="0.15" />
+                <stop offset="100%" stopColor="#A78BFA" stopOpacity="0.7" />
               </linearGradient>
             </defs>
 
@@ -187,13 +187,13 @@ export const SmcChartPreview: React.FC = () => {
                   x2={VIEW_W - 8}
                   y1={priceY(p)}
                   y2={priceY(p)}
-                  stroke="rgba(255,255,255,0.045)"
+                  stroke="rgba(167,139,250,0.07)"
                   strokeWidth={1}
                 />
                 <text
                   x={6}
                   y={priceY(p) + 3}
-                  fill="rgba(148,163,184,0.55)"
+                  fill="rgba(167,160,184,0.68)"
                   fontSize={8.5}
                   fontFamily="'JetBrains Mono', monospace"
                 >
@@ -235,15 +235,15 @@ export const SmcChartPreview: React.FC = () => {
               y={zoneY(FVG.top)}
               width={zoneW(FVG.from, FVG.to)}
               height={zoneH(FVG.top, FVG.bottom)}
-              fill="rgba(245,158,11,0.07)"
-              stroke="rgba(245,158,11,0.32)"
+              fill="rgba(245,243,255,0.055)"
+              stroke="rgba(245,243,255,0.26)"
               strokeWidth={1}
               strokeDasharray="3 3"
             />
             <text
               x={zoneX(FVG.from, FVG.to) + 6}
               y={zoneY(FVG.top) - 5}
-              fill="rgba(245,158,11,0.85)"
+              fill="rgba(245,243,255,0.55)"
               fontSize={8.5}
               letterSpacing={1.4}
               fontFamily="'JetBrains Mono', monospace"
@@ -280,14 +280,14 @@ export const SmcChartPreview: React.FC = () => {
               x2={VIEW_W - 8}
               y1={priceY(BOS_PRICE)}
               y2={priceY(BOS_PRICE)}
-              stroke="rgba(245,158,11,0.45)"
+              stroke="rgba(139,92,246,0.55)"
               strokeWidth={1}
               strokeDasharray="4 4"
             />
             <text
               x={candleX(2) + 4}
               y={priceY(BOS_PRICE) - 5}
-              fill="rgba(245,158,11,0.8)"
+              fill="rgba(139,92,246,0.9)"
               fontSize={8.5}
               letterSpacing={1.4}
               fontFamily="'JetBrains Mono', monospace"
@@ -310,20 +310,20 @@ export const SmcChartPreview: React.FC = () => {
               cy={priceY(2434.8)}
               r={6}
               fill="none"
-              stroke="rgba(6,182,212,0.35)"
+              stroke="rgba(167,139,250,0.35)"
               strokeWidth={1}
             />
             <circle
               cx={candleX(7) + BODY_W / 2}
               cy={priceY(2434.8)}
               r={2.6}
-              fill="#06b6d4"
+              fill="#A78BFA"
               filter="url(#sweep-glow)"
             />
             <text
               x={X0 - 6}
               y={priceY(SWEEP_PRICE) - 6}
-              fill="#22d3ee"
+              fill="#C4B5FD"
               fontSize={8.5}
               letterSpacing={1.4}
               fontFamily="'JetBrains Mono', monospace"
@@ -368,21 +368,21 @@ export const SmcChartPreview: React.FC = () => {
         </div>
 
         {/* Signal footer */}
-        <div className="grid grid-cols-3 divide-x divide-white/5 border-t border-white/5 bg-white/[0.015]">
+        <div className="grid grid-cols-3 divide-x divide-white/[0.06] border-t border-white/[0.06] bg-white/[0.02]">
           <div className="px-4 py-2.5">
-            <div className="text-[9px] font-mono uppercase tracking-widest text-slate-500">Entry</div>
-            <div className="font-mono text-xs text-slate-100 mt-0.5">2,427.00</div>
+            <div className="font-mono text-[9px] uppercase tracking-widest text-ink-muted">Entry</div>
+            <div className="mt-0.5 font-mono text-xs text-ink">2,427.00</div>
           </div>
           <div className="px-4 py-2.5">
-            <div className="text-[9px] font-mono uppercase tracking-widest text-slate-500">Stop</div>
-            <div className="font-mono text-xs text-rose-400 mt-0.5">2,428.80</div>
+            <div className="font-mono text-[9px] uppercase tracking-widest text-ink-muted">Stop</div>
+            <div className="mt-0.5 font-mono text-xs text-loss-bright">2,428.80</div>
           </div>
-          <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex flex-col gap-1.5 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
             <div>
-              <div className="text-[9px] font-mono uppercase tracking-widest text-slate-500">Target</div>
-              <div className="font-mono text-xs text-emerald-400 mt-0.5">2,422.70</div>
+              <div className="font-mono text-[9px] uppercase tracking-widest text-ink-muted">Target</div>
+              <div className="mt-0.5 font-mono text-xs text-profit-bright">2,422.70</div>
             </div>
-            <span className="px-2 py-1 rounded-md text-[10px] font-mono font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/25">
+            <span className="w-fit rounded-md border border-neon-lavender/25 bg-neon-violet/10 px-2 py-1 font-mono text-[10px] font-semibold text-neon-lavender">
               1 : 2.4R
             </span>
           </div>

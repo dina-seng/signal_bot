@@ -44,7 +44,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...side
       {/* Backdrop — tap outside to close */}
       <div
         onClick={onClose}
-        className={`fixed inset-0 z-40 bg-black/60 backdrop-blur-sm transition-opacity duration-300 ${
+        className={`fixed inset-0 z-40 bg-void/70 backdrop-blur-sm transition-opacity duration-300 ${
           isOpen ? 'opacity-100' : 'opacity-0'
         }`}
         aria-hidden="true"
@@ -57,7 +57,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...side
         aria-label="Navigation menu"
         aria-hidden={!isOpen}
         inert={!isOpen}
-        className={`fixed top-0 bottom-0 left-0 z-50 flex w-[240px] max-w-[85vw] flex-col bg-[#030014]/95 backdrop-blur-xl border-r border-white/10 shadow-2xl transition-transform duration-300 ease-in-out ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[260px] max-w-[86vw] flex-col border-r border-white/[0.08] bg-midnight/95 shadow-glass-panel backdrop-blur-2xl transition-transform duration-300 ease-smooth ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >

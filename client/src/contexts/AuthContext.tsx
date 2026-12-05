@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { ApiError, quantViewApi, AuthUser } from '../services/api';
+import { ApiError, quantViewApi, AuthUser, UNAUTHORIZED_EVENT } from '../services/api';
 import { clearAuthToken, getAuthToken } from '../services/authToken';
 
 interface AuthContextValue {
@@ -70,6 +70,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refresh();
   }, [refresh]);
 
+  // Any 401 from a private API call (e.g. an expired JWT while on /journal)
+  // invalidates the whole session so ProtectedRoute can redirect to /login.
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      clearAuthToken();
+      setUser(null);
+      setIsLoading(false);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+  }, []);
+
   const signOut = useCallback(async () => {
     await quantViewApi.logout();
     clearAuthToken();
@@ -79,7 +91,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
-      isAuthenticated: user !== null,
+      // A valid session needs both the loaded user and a stored JWT.
+      isAuthenticated: user !== null && getAuthToken() !== null,
       isAdmin: user?.is_admin === true,
       isLoading,
       refresh,

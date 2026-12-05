@@ -11,6 +11,7 @@ import { TradingChart } from '../components/TradingChart';
 import { TradingViewWidget } from '../components/TradingViewWidget';
 import { SystemTelemetry } from '../components/SystemTelemetry';
 import { GlassCard } from '../components/ui/GlassCard';
+import { KPICard } from '../components/KPICard';
 import { ToastContainer, ToastMessage } from '../components/Toast';
 import {
   NavigationTab,
@@ -49,8 +50,16 @@ import {
   ApiError,
 } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
-import { formatPrice, getTimeUntil } from '../utils/formatters';
-import { Activity, AlertTriangle, CandlestickChart, RefreshCw } from 'lucide-react';
+import { formatCurrency, formatPrice, getTimeUntil } from '../utils/formatters';
+import {
+  Activity,
+  AlertTriangle,
+  CandlestickChart,
+  Coins,
+  RefreshCw,
+  ShieldAlert,
+  Wallet,
+} from 'lucide-react';
 
 const SUPPORTED_PAIRS: PairSymbol[] = ['XAU/USD'];
 
@@ -102,6 +111,7 @@ export const Dashboard: React.FC = () => {
 
   // UI interaction states
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isSendingTestTelegram, setIsSendingTestTelegram] = useState<boolean>(false);
   const [testNotificationResult, setTestNotificationResult] = useState<{
@@ -143,6 +153,7 @@ export const Dashboard: React.FC = () => {
         equity: bAcc.equity,
         unrealizedPnl: calculatedUnrealized,
         unrealizedPnlPercent: calculatedUnrealizedPct,
+        realizedPnl: bAcc.realized_pnl ?? 0,
         marginUsed: bAcc.margin_used,
         marginAvailable: bAcc.free_margin,
         marginLevelPercent: bAcc.margin_level_pct,
@@ -536,6 +547,7 @@ export const Dashboard: React.FC = () => {
           unrealizedPnlPercent: bAcc.balance > 0
             ? Number(((unrealized / bAcc.balance) * 100).toFixed(2))
             : 0,
+          realizedPnl: bAcc.realized_pnl ?? 0,
           marginUsed: bAcc.margin_used,
           marginAvailable: bAcc.free_margin,
           marginLevelPercent: bAcc.margin_level_pct,
@@ -1095,21 +1107,25 @@ export const Dashboard: React.FC = () => {
     isAdmin,
   };
 
+  const pageMeta: Record<NavigationTab, { title: string; subtitle: string }> = {
+    dashboard: { title: 'Trading Desk', subtitle: 'Unified overview' },
+    signals: { title: 'Signals', subtitle: 'Multi-timeframe confluence' },
+    positions: { title: 'Positions', subtitle: 'Open & closed orders' },
+    news: { title: 'News & Risk', subtitle: 'Macroeconomic monitor' },
+    settings: { title: 'Daemon Settings', subtitle: 'Alert engine' },
+  };
+
   return (
-    <div className="relative min-h-screen bg-[#030014] text-slate-100 flex flex-col font-sans selection:bg-violet-500/30 selection:text-white overflow-x-hidden">
-      {/* ZaqriraAI Global Atmosphere Background: 3 Large, Fixed, Heavily Blurred Floating Orbs */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
-        {/* Deep Void Base Layer */}
-        <div className="absolute inset-0 bg-[#030014]" />
+    <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-void font-sans text-ink selection:bg-neon-violet/40">
+      {/* Ambient mesh — violet only, kept behind readable surfaces */}
+      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none" aria-hidden="true">
+        <div className="absolute inset-0 bg-void" />
 
-        {/* Orb 1: Neon Purple Float (Top-Left) */}
-        <div className="absolute -top-[12%] -left-[8%] w-[55vw] h-[55vw] max-w-[800px] max-h-[800px] rounded-full bg-purple-600/20 blur-[140px] animate-orb-purple transform-gpu" />
+        <div className="animate-orb-purple absolute -left-[8%] -top-[12%] h-[55vw] max-h-[800px] w-[55vw] max-w-[800px] transform-gpu rounded-full bg-neon-violet/15 blur-[140px]" />
 
-        {/* Orb 2: Electric Cyan Float (Center-Right) */}
-        <div className="absolute top-[28%] -right-[8%] w-[50vw] h-[50vw] max-w-[750px] max-h-[750px] rounded-full bg-cyan-500/15 blur-[140px] animate-orb-cyan transform-gpu" />
+        <div className="animate-orb-cyan absolute -right-[8%] top-[28%] h-[50vw] max-h-[720px] w-[50vw] max-w-[720px] transform-gpu rounded-full bg-electric/10 blur-[140px]" />
 
-        {/* Orb 3: Deep Violet Float (Bottom-Left / Center) */}
-        <div className="absolute -bottom-[15%] left-[20%] w-[58vw] h-[58vw] max-w-[850px] max-h-[850px] rounded-full bg-violet-700/20 blur-[150px] animate-orb-violet transform-gpu" />
+        <div className="animate-orb-violet absolute -bottom-[15%] left-[20%] h-[58vw] max-h-[850px] w-[58vw] max-w-[850px] transform-gpu rounded-full bg-neon-violet/12 blur-[150px]" />
 
         {/* Subtle Modern Grid Overlay with Radial Spotlight Mask */}
         <div
@@ -1125,7 +1141,11 @@ export const Dashboard: React.FC = () => {
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
       {/* Sidebar Navigation — persistent rail on tablet/desktop */}
-      <Sidebar {...sidebarProps} />
+      <Sidebar
+        {...sidebarProps}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
+      />
 
       {/* Mobile slide-in navigation drawer (< md) */}
       <MobileMenu
@@ -1135,89 +1155,87 @@ export const Dashboard: React.FC = () => {
       />
 
       {/* Main Content Wrapper (Elevated above background mesh) */}
-      <div className="relative z-10 md:pl-16 lg:pl-[240px] flex flex-col min-h-screen">
-        {/* Top Header with Real Balance, LIVE DATA badge, and Refresh Data button */}
+      <div
+        className={`relative z-10 flex min-h-screen flex-col md:pl-[72px] ${
+          isSidebarCollapsed ? 'lg:pl-[72px]' : 'lg:pl-[248px]'
+        }`}
+      >
+        {/* Topbar: page title, system status, account menu */}
         <Header
+          pageTitle={pageMeta[currentTab].title}
+          pageSubtitle={pageMeta[currentTab].subtitle}
           account={account}
           riskStatus={riskStatus}
           pollSecondsRemaining={pollCountdown}
           isApiConnected={isApiConnected}
           isRefreshing={isRefreshing}
           lastUpdatedSecondsAgo={lastUpdatedSecondsAgo}
-          apiEndpoint="http://localhost:8000"
           isScannerRunning={scannerStatus?.is_running}
           onRefresh={handleManualRefresh}
-          onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+          onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
           onToggleBlackout={handleToggleBlackout}
         />
 
         {/* Offline / Connection Error Banner (if API is unreachable) */}
         {!isApiConnected && !isInitialLoading && (
-          <div className="mx-4 lg:mx-5 mt-2.5 px-3 py-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
-              <span>
-                FastAPI backend on port 8000 unreachable. Running in <strong>SIMULATION MODE</strong>. Start server with <code>python -m uvicorn app.main:app --reload</code> in <code>server/</code>.
+          <div className="mx-4 mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-400/[0.08] px-3 py-2 font-mono text-xs text-amber-300 sm:mx-6">
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              <span className="min-w-0">
+                FastAPI backend on port 8000 unreachable. Running in <strong>SIMULATION MODE</strong>. Start with <code>python -m uvicorn app.main:app --reload</code> in <code>server/</code>.
               </span>
             </div>
             <button
               onClick={handleManualRefresh}
-              className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 text-[11px] font-bold shrink-0 transition-all cursor-pointer flex items-center gap-1"
+              className="flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 transition-colors hover:bg-amber-400/25"
             >
-              <RefreshCw className="w-3 h-3" />
-              <span>Retry</span>
+              <RefreshCw className="h-3 w-3" />
+              Retry
             </button>
           </div>
         )}
 
-        {/* Workspace Context Bar — stacks into two rows on mobile */}
-        <div className="px-4 sm:px-6 lg:px-8 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 border-b border-white/10 text-xs font-sans bg-[#030014]/60 backdrop-blur-xl min-w-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-zinc-500 uppercase text-[10px] tracking-wider shrink-0">Workspace:</span>
-            <span className="font-semibold text-zinc-200 uppercase text-xs truncate min-w-0">
-              {currentTab === 'dashboard' && 'Unified Trading Desk'}
-              {currentTab === 'signals' && 'Multi-Timeframe Confluence Matrix'}
-              {currentTab === 'positions' && 'Position & Order Management'}
-              {currentTab === 'news' && 'Macroeconomic Risk Monitor'}
-              {currentTab === 'settings' && 'Alert Engine & Daemon Settings'}
-            </span>
+        {/* Workspace meta strip — the page title lives in the topbar */}
+        <div className="flex min-w-0 flex-col gap-2 border-b border-white/[0.06] bg-void/40 px-4 py-2 font-mono text-[10px] text-ink-muted backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 uppercase tracking-micro">Active instrument</span>
+            <span className="truncate font-semibold text-ink-secondary">XAU/USD · Long-Only</span>
+            <span className="hidden text-ink-faint sm:inline">|</span>
+            <span className="hidden truncate text-ink-faint sm:inline">15m execution · 1h structure · 4h bias</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-[11px] w-full sm:w-auto min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setShowQuoteDebug((prev) => !prev)}
-              className={`min-h-[44px] md:min-h-0 px-2 py-0.5 rounded text-[10px] font-mono border transition-all cursor-pointer touch-manipulation ${
+              className={`min-h-[36px] rounded border px-2 font-mono text-[10px] transition-colors sm:min-h-0 ${
                 showQuoteDebug
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                  : 'bg-zinc-800/60 hover:bg-zinc-700/60 text-zinc-400 border-white/10'
+                  ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                  : 'border-white/[0.08] bg-white/[0.03] text-ink-muted hover:text-ink'
               }`}
               title="Toggle Dev-only Quote Diagnostics"
+              aria-pressed={showQuoteDebug}
             >
-              Dev: Quote Diagnostics
+              Quote diagnostics
             </button>
-            <span className="hidden xl:inline text-zinc-400">
-              Active Instrument: <strong className="text-zinc-200">XAU/USD Long-Only</strong>
-            </span>
-            <span className="text-zinc-700 hidden xl:inline">|</span>
             <span
-              className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                 isApiConnected
-                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
-                  : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                  ? 'border-profit/25 bg-profit/10 text-profit-bright'
+                  : 'border-amber-400/30 bg-amber-400/10 text-amber-300'
               }`}
             >
-              {isApiConnected ? 'FASTAPI /api/v1 (LIVE)' : 'SIMULATION MODE'}
+              {isApiConnected ? 'FASTAPI /api/v1 · LIVE' : 'SIMULATION MODE'}
             </span>
           </div>
         </div>
 
         {/* Dev-Only Quote Provenance Debug Panel */}
         {showQuoteDebug && (
-          <div className="mx-4 sm:mx-6 lg:mx-8 mt-3 p-3 rounded-xl bg-zinc-950/80 border border-amber-500/30 font-mono text-xs text-zinc-300 backdrop-blur-md">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2 mb-2">
+          <div className="mx-4 mt-3 rounded-xl border border-amber-400/25 bg-void/80 p-3 font-mono text-xs text-ink-secondary backdrop-blur-md sm:mx-6">
+            <div className="mb-2 flex items-center justify-between border-b border-white/[0.08] pb-2">
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                <span className="font-semibold text-amber-400 tracking-wide uppercase text-[11px]">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
                   Quote Provenance & Symbol Correctness (Dev Diagnostics)
                 </span>
               </div>
@@ -1280,61 +1298,60 @@ export const Dashboard: React.FC = () => {
           </div>
         )}
 
-        {/* Main Content Body - Responsive Padding & Overflow Boundary */}
-        <main className="flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-6 max-w-[1600px] w-full mx-auto min-w-0 overflow-x-hidden relative z-10">
-          {/* 1. UNIFIED DASHBOARD TAB - BENTO GRID LAYOUT */}
+        {/* Main Content Body — max-width container with consistent 24px gutters */}
+        <main className="relative z-10 mx-auto w-full min-w-0 max-w-[1440px] flex-1 overflow-x-hidden px-4 py-4 sm:px-6 sm:py-6">
+          {/* 1. DASHBOARD TAB — atomic snapshot, single fetch, fixed section order */}
           {currentTab === 'dashboard' && (
-            <div className="grid grid-cols-12 gap-4 w-full">
-              {/* Telemetry HUD Widget */}
-              <GlassCard className="col-span-12" glowColor="purple">
-                <SystemTelemetry
-                  account={account}
-                  quote={latestQuote}
-                  scannerStatus={scannerStatus}
-                  riskStatus={riskStatus}
-                  isApiConnected={isApiConnected}
+            <div className="grid w-full grid-cols-12 gap-4">
+              {/* Top row: account snapshot metric cards */}
+              <div className="col-span-12 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                <KPICard
+                  label="Balance"
+                  value={formatCurrency(account.balance)}
+                  subLabel="Available margin"
+                  subValue={formatCurrency(account.marginAvailable)}
+                  icon={Wallet}
+                  iconColor="text-ink-secondary"
+                  iconBg="border-white/10 bg-white/[0.05]"
+                  skeleton={isInitialLoading}
                 />
-              </GlassCard>
-
-              {/* Performance Stats & Equity Curve derived from real trades */}
-              <GlassCard className="col-span-12">
-                <PerformanceDashboard
-                  stats={stats}
-                  account={account}
-                  closedTrades={closedTrades}
-                  appConfig={appConfig}
+                <KPICard
+                  label="Equity"
+                  value={formatCurrency(account.equity)}
+                  delta={`${account.unrealizedPnlPercent >= 0 ? '+' : ''}${account.unrealizedPnlPercent.toFixed(2)}%`}
+                  deltaType={account.unrealizedPnl >= 0 ? 'positive' : 'negative'}
+                  subLabel="Floating P&L"
+                  subValue={formatCurrency(account.unrealizedPnl)}
+                  icon={Activity}
+                  iconColor="text-neon-lavender"
+                  iconBg="border-neon-lavender/20 bg-neon-violet/10"
+                  skeleton={isInitialLoading}
                 />
-              </GlassCard>
-
-              {/* 2-Column Core Trading Desk Grid: Desktop 1fr/1.5fr (~40/60), Tablet/Mobile single column (Confluence on top, Chart below) */}
-              <div className="col-span-12 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-4 lg:gap-6 w-full min-w-0">
-                {/* Left Column (Desktop ~40%): Confluence Matrix Card */}
-                <GlassCard className="order-1 w-full min-w-0" glowColor="green">
-                  <SignalMatrix
-                    signals={signals}
-                    livePrices={livePrices}
-                    isLoading={isInitialLoading}
-                    isScanning={isScanningMarkets}
-                    appConfig={appConfig}
-                    quote={latestQuote}
-                    onToggleNotify={handleToggleNotify}
-                    onSelectSignalForChart={handleSelectSignalForChart}
-                    onTriggerScan={handleScanMarkets}
-                    executedSymbols={positions.map((p) => p.symbol)}
-                    assetFilter={assetFilter}
-                    onAssetFilterChange={handleAssetFilterChange}
-                    orbPaperData={orbPaperData}
-                  />
-                </GlassCard>
-
-                {/* Right Column (Desktop ~60%): Two-Chart Panel (Bot Signals / Live Market) */}
-                <GlassCard id="chart-section" className="order-2 w-full min-w-0" glowColor="cyan">
-                  {renderChartPanel()}
-                </GlassCard>
+                <KPICard
+                  label="Realized P&L"
+                  value={formatCurrency(account.realizedPnl)}
+                  valueTone={account.realizedPnl >= 0 ? 'profit' : 'loss'}
+                  subLabel="Closed trades"
+                  subValue={`${closedTrades.length} total`}
+                  icon={Coins}
+                  iconColor={account.realizedPnl >= 0 ? 'text-profit' : 'text-loss'}
+                  iconBg={account.realizedPnl >= 0 ? 'border-profit/20 bg-profit/10' : 'border-loss/20 bg-loss/10'}
+                  skeleton={isInitialLoading}
+                />
+                <KPICard
+                  label="Open Risk"
+                  value={formatCurrency(account.marginUsed)}
+                  subLabel="Margin level"
+                  subValue={`${account.marginLevelPercent.toFixed(0)}% · ${account.activePositionsCount} open`}
+                  icon={ShieldAlert}
+                  iconColor="text-ink-secondary"
+                  iconBg="border-white/10 bg-white/[0.05]"
+                  skeleton={isInitialLoading}
+                />
               </div>
 
-              {/* Active Positions & Closed Trades Table (Live P&L with 3s refresh) (8-col) */}
-              <GlassCard className="col-span-12 lg:col-span-8">
+              {/* Primary: open positions + floating P&L */}
+              <GlassCard className="col-span-12">
                 <ActivePositionsTable
                   positions={positions}
                   closedTrades={closedTrades}
@@ -1344,8 +1361,42 @@ export const Dashboard: React.FC = () => {
                 />
               </GlassCard>
 
-              {/* News & Risk Status (Live Economic Calendar & Blackout Filter) (4-col) */}
-              <GlassCard className="col-span-12 lg:col-span-4">
+              {/* Secondary: signal overview — SMC and ORB stay visually separate */}
+              <GlassCard className="col-span-12">
+                <SignalMatrix
+                  signals={signals}
+                  livePrices={livePrices}
+                  isLoading={isInitialLoading}
+                  isScanning={isScanningMarkets}
+                  appConfig={appConfig}
+                  quote={latestQuote}
+                  onToggleNotify={handleToggleNotify}
+                  onSelectSignalForChart={handleSelectSignalForChart}
+                  onTriggerScan={handleScanMarkets}
+                  executedSymbols={positions.map((p) => p.symbol)}
+                  assetFilter={assetFilter}
+                  onAssetFilterChange={handleAssetFilterChange}
+                  orbPaperData={orbPaperData}
+                />
+              </GlassCard>
+
+              {/* Chart panel (lightweight-charts container untouched) */}
+              <GlassCard id="chart-section" className="col-span-12" glowColor="cyan">
+                {renderChartPanel()}
+              </GlassCard>
+
+              {/* Realized performance from snapshot trades */}
+              <GlassCard className="col-span-12">
+                <PerformanceDashboard
+                  stats={stats}
+                  account={account}
+                  closedTrades={closedTrades}
+                  appConfig={appConfig}
+                />
+              </GlassCard>
+
+              {/* Macro risk monitor */}
+              <GlassCard className="col-span-12">
                 <NewsRiskMonitor
                   news={news}
                   riskStatus={riskStatus}
@@ -1357,7 +1408,7 @@ export const Dashboard: React.FC = () => {
                 />
               </GlassCard>
 
-              {/* Notification & Background Scanner Settings Panel (ADMIN ONLY) */}
+              {/* Admin-only daemon settings */}
               {isAdmin && (
               <GlassCard className="col-span-12">
                 <NotificationSettings
@@ -1374,6 +1425,17 @@ export const Dashboard: React.FC = () => {
                 />
               </GlassCard>
               )}
+
+              {/* Bottom: system / market status strip */}
+              <GlassCard className="col-span-12" glowColor="purple">
+                <SystemTelemetry
+                  account={account}
+                  quote={latestQuote}
+                  scannerStatus={scannerStatus}
+                  riskStatus={riskStatus}
+                  isApiConnected={isApiConnected}
+                />
+              </GlassCard>
             </div>
           )}
 
@@ -1459,39 +1521,28 @@ export const Dashboard: React.FC = () => {
           )}
         </main>
 
-        {/* Terminal Footer Bar displaying API response time */}
-        <footer className="mt-auto border-t border-white/10 bg-[#030014]/80 backdrop-blur-xl px-4 lg:px-6 py-2.5 text-[11px] font-sans text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-slate-300 font-semibold tracking-wide">QUANTVIEW v2.4.0</span>
-            <span>•</span>
-            <span className="font-mono text-[10px] text-slate-500">FastAPI: http://localhost:8000</span>
-            <span>•</span>
-            <span className="text-slate-400">Telegram Bot: @signalTheBEST_bot</span>
-            <span className="hidden xl:inline text-slate-500">
-              Algorithmic analysis provided for informational purposes. Trading involves risk.
+        {/* Terminal footer bar — API response time */}
+        <footer className="mt-auto flex flex-col items-center justify-between gap-2 border-t border-white/[0.07] bg-void/50 px-4 py-2.5 font-mono text-[10px] text-ink-muted backdrop-blur-xl sm:flex-row sm:px-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-semibold tracking-wide text-ink-secondary">QUANTVIEW v2.4.0</span>
+            <span className="text-ink-faint">•</span>
+            <span className="text-ink-faint">FastAPI: http://localhost:8000</span>
+            <span className="text-ink-faint">•</span>
+            <span>Telegram Bot: @signalTheBEST_bot</span>
+            <span className="hidden text-ink-faint xl:inline">
+              Algorithmic analysis for informational purposes. Trading involves risk.
             </span>
           </div>
 
-          <div className="flex items-center gap-3 flex-wrap">
-            {/* API Response Time Display (Required) */}
-            <span className="text-slate-300 font-semibold font-mono">
-              API: {apiResponseTimeMs}ms
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-semibold text-ink-secondary">API: {apiResponseTimeMs}ms</span>
+            <span className="text-ink-faint">•</span>
+            <span className={`flex items-center gap-1 font-semibold ${isApiConnected ? 'text-profit-bright' : 'text-amber-300'}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${isApiConnected ? 'animate-pulse bg-profit' : 'bg-amber-400'}`} />
+              {isApiConnected ? `LIVE POLL · ${pollSeconds}s` : 'SIMULATION MODE'}
             </span>
-            <span>•</span>
-            <span
-              className={`flex items-center gap-1 font-mono text-[10px] ${
-                isApiConnected ? 'text-[#00e676]' : 'text-amber-400'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  isApiConnected ? 'bg-[#00e676] animate-pulse' : 'bg-amber-400'
-                }`}
-              />
-              {isApiConnected ? 'LIVE DATA POLLING (15s/30s/60s)' : 'SIMULATION MODE'}
-            </span>
-            <span>•</span>
-            <span className="font-mono text-[10px]">UTC</span>
+            <span className="text-ink-faint">•</span>
+            <span className="text-ink-faint">UTC</span>
           </div>
         </footer>
 

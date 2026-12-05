@@ -15,6 +15,7 @@ from app.api.v1.config import router as config_router
 from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.orb_shadow import router as orb_shadow_router
+from app.api.v1.journal import router as journal_router
 
 api_v1_router = APIRouter(prefix="/v1")
 api_v1_router.include_router(health_router)
@@ -31,6 +32,7 @@ api_v1_router.include_router(config_router)
 api_v1_router.include_router(dashboard_router)
 api_v1_router.include_router(auth_router)
 api_v1_router.include_router(orb_shadow_router)
+api_v1_router.include_router(journal_router)
 
 
 

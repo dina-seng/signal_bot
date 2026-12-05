@@ -65,6 +65,30 @@ class NewsBlackoutCheckResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class PublicNewsItem(BaseModel):
+    """Public, presentation-friendly news row (no private account data)."""
+
+    id: Optional[int] = None
+    currency: str
+    title: str = Field(..., description="Event headline")
+    impact: NewsImpact
+    published_at: datetime = Field(..., description="Scheduled release time in UTC")
+    previous: Optional[str] = None
+    forecast: Optional[str] = None
+    actual: Optional[str] = None
+    source: str = Field(..., description="database | provider")
+
+
+class PublicNewsFeedResponse(BaseModel):
+    """Read-only public feed consumed by the marketing/news page."""
+
+    items: List[PublicNewsItem]
+    source: str = Field(..., description="database | provider | unavailable")
+    count: int
+    fetched_at: datetime
+    is_live: bool = Field(default=False, description="True when the source is a live provider")
+
+
 class NewsSyncReport(BaseModel):
     """Report generated after syncing economic calendar."""
     fetched_count: int

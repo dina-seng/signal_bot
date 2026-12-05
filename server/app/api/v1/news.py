@@ -1,6 +1,6 @@
 """Economic News Calendar and Blackout Filter API Endpoints."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -8,15 +8,22 @@ from sqlalchemy import select, desc
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.api.deps import get_news_filter_engine, get_news_ingestion_service
+from app.core.logging import logger
+from app.api.deps import (
+    get_news_filter_engine,
+    get_news_ingestion_service,
+    get_news_provider,
+)
 from app.models.news import NewsEvent
 from app.schemas.news import (
     NewsBlackoutCheckResponse,
     NewsEventResponse,
     NewsImpact,
     NewsSyncReport,
+    PublicNewsFeedResponse,
+    PublicNewsItem,
 )
-from app.services.news import NewsFilterEngine, NewsIngestionService
+from app.services.news import BaseNewsProvider, NewsFilterEngine, NewsIngestionService
 
 router = APIRouter(prefix="/news", tags=["Economic News & Blackout Filter"])
 
@@ -30,6 +37,86 @@ def _normalize_symbol(symbol: str) -> str:
         if s.replace("/", "") == clean_symbol.replace("/", ""):
             return s
     return clean_symbol
+
+
+@router.get("/feed", response_model=PublicNewsFeedResponse)
+async def get_public_news_feed(
+    limit: int = Query(20, ge=1, le=100, description="Max public news items"),
+    db: Session = Depends(get_db),
+    provider: BaseNewsProvider = Depends(get_news_provider),
+):
+    """Public read-only news feed for the landing/news page.
+
+    Serves persisted economic-calendar events first (the real ingested feed).
+    If the database is empty, falls back to one bounded provider fetch so the
+    page is never blank on a fresh deployment. Provider failures degrade to an
+    empty feed instead of leaking an error to unauthenticated visitors.
+    This exact path is whitelisted in ``main.py`` as a public route.
+    """
+    now = datetime.now(timezone.utc)
+
+    rows = list(
+        db.scalars(
+            select(NewsEvent)
+            .order_by(NewsEvent.scheduled_time.desc())
+            .limit(limit)
+        ).all()
+    )
+    if rows:
+        items = [
+            PublicNewsItem(
+                id=row.id,
+                currency=row.currency,
+                title=row.event_name,
+                impact=row.impact,
+                published_at=row.scheduled_time,
+                previous=row.previous,
+                forecast=row.forecast,
+                actual=row.actual,
+                source="database",
+            )
+            for row in rows
+        ]
+        return PublicNewsFeedResponse(
+            items=items,
+            source="database",
+            count=len(items),
+            fetched_at=now,
+            is_live=bool(getattr(provider, "is_live_provider", False)),
+        )
+
+    try:
+        events = await provider.fetch_events(
+            start_time=now - timedelta(days=1),
+            end_time=now + timedelta(days=7),
+        )
+    except Exception as exc:
+        # Deliberately opaque to the public caller; operators see the provider
+        # failure in their own sync/health endpoints.
+        logger.warning("[public-news] provider fetch failed: %s", exc)
+        events = []
+
+    items = [
+        PublicNewsItem(
+            id=None,
+            currency=event.currency,
+            title=event.event_name,
+            impact=event.impact.value if hasattr(event.impact, "value") else str(event.impact),
+            published_at=event.scheduled_time,
+            previous=event.previous,
+            forecast=event.forecast,
+            actual=event.actual,
+            source="provider",
+        )
+        for event in events[:limit]
+    ]
+    return PublicNewsFeedResponse(
+        items=items,
+        source="provider" if items else "unavailable",
+        count=len(items),
+        fetched_at=now,
+        is_live=bool(items and getattr(provider, "is_live_provider", False)),
+    )
 
 
 @router.get("/calendar", response_model=List[NewsEventResponse])

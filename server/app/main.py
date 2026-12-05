@@ -244,7 +244,16 @@ async def record_request_latency(request: Request, call_next):
 
 # Session guard is innermost: CORS still answers OPTIONS and decorates 401s,
 # while latency logging still measures the full request including auth.
-_PUBLIC_PATHS = {"/ping", "/", "/docs", "/redoc", "/openapi.json"}
+_PUBLIC_PATHS = {
+    "/ping",
+    "/",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+    # Read-only public news feed for the landing/news page. Contains no account
+    # or signal data; journal and all other API routes stay session-protected.
+    "/api/v1/news/feed",
+}
 _PUBLIC_PREFIXES = ("/api/v1/auth/", "/api/v1/health")
 _TELEGRAM_WEBHOOK = "/api/v1/telegram/webhook"
 

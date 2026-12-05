@@ -25,6 +25,9 @@ import type { OrbPaperPerformanceResponse } from '../types';
 const configuredBase = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 const API_BASE = configuredBase.startsWith('/api') ? configuredBase : API_BASE_PATH;
 
+/** Fired on any authenticated 401 so AuthContext can drop the JWT and route guards can redirect. */
+export const UNAUTHORIZED_EVENT = 'quantview:unauthorized';
+
 export interface HealthResponse {
   status: string;
   database_connected: boolean;
@@ -445,6 +448,63 @@ export interface BackendNewsSyncReport {
   source: string;
 }
 
+/** Public read-only news feed (GET /api/v1/news/feed). */
+export interface PublicNewsItem {
+  id: number | null;
+  currency: string;
+  title: string;
+  impact: 'HIGH' | 'MEDIUM' | 'LOW';
+  published_at: string;
+  previous: string | null;
+  forecast: string | null;
+  actual: string | null;
+  source: 'database' | 'provider';
+}
+
+export interface PublicNewsFeedResponse {
+  items: PublicNewsItem[];
+  source: 'database' | 'provider' | 'unavailable';
+  count: number;
+  fetched_at: string;
+  is_live: boolean;
+}
+
+/** Private trading journal (GET/POST/PATCH/DELETE /api/v1/journal). */
+export type JournalDirection = 'LONG' | 'SHORT';
+
+export interface TradeJournalEntry {
+  id: number;
+  user_id: string;
+  symbol: string;
+  direction: JournalDirection;
+  entry_price: number;
+  exit_price: number | null;
+  stop_loss: number | null;
+  take_profit: number | null;
+  pnl_percent: number | null;
+  strategy: string | null;
+  emotion: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TradeJournalCreate = Pick<
+  TradeJournalEntry,
+  | 'symbol'
+  | 'direction'
+  | 'entry_price'
+  | 'exit_price'
+  | 'stop_loss'
+  | 'take_profit'
+  | 'pnl_percent'
+  | 'strategy'
+  | 'emotion'
+  | 'notes'
+>;
+
+export type TradeJournalUpdate = Partial<TradeJournalCreate>;
+
 export interface TelegramBroadcastResponse {
   success: boolean;
   message_id?: number | null;
@@ -484,6 +544,11 @@ async function fetchWithTiming<T>(url: string, options: RequestInit = {}, timeou
     const isJson = contentType.includes('application/json');
 
     if (!res.ok) {
+      // A 401 from any private endpoint means the session is no longer usable.
+      // Notify AuthContext so protected routes redirect to /login immediately.
+      if (res.status === 401 && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+      }
       // Surface the backend `detail` so operators see the real rejection reason
       // (e.g. staleness, no 15m candles) instead of a generic "Bad Request".
       let detail = '';
@@ -622,6 +687,12 @@ export const quantViewApi = {
   async getNewsCalendar(limit = 25): Promise<{ data: BackendNewsEvent[]; durationMs: number }> {
     console.log(`[API] GET /api/v1/news/calendar?limit=${limit}`);
     return fetchWithTiming<BackendNewsEvent[]>(`${API_BASE}/news/calendar?limit=${limit}`);
+  },
+
+  // 13b. Public news feed (unauthenticated, real provider/DB data)
+  async getPublicNewsFeed(limit = 20): Promise<{ data: PublicNewsFeedResponse; durationMs: number }> {
+    console.log(`[API] GET /api/v1/news/feed?limit=${limit}`);
+    return fetchWithTiming<PublicNewsFeedResponse>(`${API_BASE}/news/feed?limit=${limit}`);
   },
 
   // 14. Sync Economic News Calendar from Provider
@@ -764,6 +835,45 @@ export const quantViewApi = {
     } finally {
       clearAuthToken();
     }
+  },
+
+  // 26. Private Trading Journal (Bearer JWT required; user_id comes from the session)
+  async getJournal(
+    limit = 100,
+    offset = 0,
+  ): Promise<{ data: TradeJournalEntry[]; durationMs: number }> {
+    console.log(`[API] GET /api/v1/journal?limit=${limit}&offset=${offset}`);
+    return fetchWithTiming<TradeJournalEntry[]>(
+      `${API_BASE}/journal?limit=${limit}&offset=${offset}`
+    );
+  },
+
+  async createJournalEntry(
+    payload: TradeJournalCreate,
+  ): Promise<{ data: TradeJournalEntry; durationMs: number }> {
+    console.log('[API] POST /api/v1/journal');
+    return fetchWithTiming<TradeJournalEntry>(`${API_BASE}/journal`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateJournalEntry(
+    id: number,
+    payload: TradeJournalUpdate,
+  ): Promise<{ data: TradeJournalEntry; durationMs: number }> {
+    console.log(`[API] PATCH /api/v1/journal/${id}`);
+    return fetchWithTiming<TradeJournalEntry>(`${API_BASE}/journal/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteJournalEntry(id: number): Promise<{ data: { success: boolean; id: number }; durationMs: number }> {
+    console.log(`[API] DELETE /api/v1/journal/${id}`);
+    return fetchWithTiming<{ success: boolean; id: number }>(`${API_BASE}/journal/${id}`, {
+      method: 'DELETE',
+    });
   },
 
   // 25. US100 ORB Live Paper Performance (from paper_trades DB)

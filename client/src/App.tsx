@@ -4,6 +4,9 @@ import { Landing } from './pages/Landing';
 import { Dashboard } from './pages/Dashboard';
 import { Login } from './pages/Login';
 import { AuthCallback } from './pages/AuthCallback';
+import { Journal } from './pages/Journal';
+import { News } from './pages/News';
+import { MarketInfo } from './pages/MarketInfo';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -25,13 +28,26 @@ export const App: React.FC = () => {
       <AuthProvider>
         <Routes>
           <Route path="/" element={<Landing />} />
+          {/* Public routes — no JWT required. */}
           <Route path="/login" element={<Login />} />
           <Route path="/auth/callback" element={<AuthCallback />} />
+          <Route path="/news" element={<News />} />
+          <Route path="/markets" element={<MarketInfo />} />
+
+          {/* Private routes — JWT missing/invalid → /login (see ProtectedRoute). */}
           <Route
             path="/dashboard"
             element={
               <ProtectedRoute>
                 <Dashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/journal"
+            element={
+              <ProtectedRoute>
+                <Journal />
               </ProtectedRoute>
             }
           />

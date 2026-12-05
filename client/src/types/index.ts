@@ -142,6 +142,8 @@ export interface AccountSummary {
   equity: number;
   unrealizedPnl: number;
   unrealizedPnlPercent: number;
+  /** Realized P&L from the atomic paper snapshot (paper_summary.account.realized_pnl). */
+  realizedPnl: number;
   marginUsed: number;
   marginAvailable: number;
   marginLevelPercent: number;

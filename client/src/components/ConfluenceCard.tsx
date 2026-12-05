@@ -80,6 +80,7 @@ export const ConfluenceCard: React.FC<ConfluenceCardProps> = ({
 
   return (
     <Card
+      solid
       glowOnHover={glowChoice}
       className="p-4 sm:p-5 flex flex-col justify-between w-full min-w-0 overflow-hidden"
     >

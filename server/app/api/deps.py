@@ -1,10 +1,13 @@
 """API dependencies."""
 
 from typing import Generator, Optional
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
+from app.core.security import decode_session_token, extract_bearer_token
+from app.models.user import User
+from app.services.auth_service import AuthService
 from app.services.market_data import (
     BaseMarketDataProvider,
     IngestionService,
@@ -24,6 +27,26 @@ from app.services.news import (
     NewsIngestionService,
     get_news_provider as get_news_provider_instance,
 )
+
+
+def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    """Resolve the authenticated user for private routers.
+
+    ``main.py`` already enforces a Bearer JWT on every non-public path; this
+    dependency is the second layer that gives routers a concrete ``User`` and
+    therefore a trustworthy ``user_id`` for row-level ownership checks.
+    """
+    claims = getattr(request.state, "user", None)
+    if not claims:
+        claims = decode_session_token(
+            extract_bearer_token(request.headers.get("authorization"))
+        )
+    if not claims or not claims.get("sub"):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    user = AuthService.get_user(db, str(claims["sub"]))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Session user no longer exists")
+    return user
 
 
 def get_provider(request: Request = None) -> BaseMarketDataProvider:
