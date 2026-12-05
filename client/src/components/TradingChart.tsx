@@ -196,6 +196,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   const isFetchingQuoteRef = useRef(false);
   const isFetchingPositionsRef = useRef(false);
   const isLoadingHistoryRef = useRef(false);
+  const inflightKeyRef = useRef<string | null>(null);
   const [isRealData, setIsRealData] = useState<boolean>(false);
   const [hoveredCandle, setHoveredCandle] = useState<{
     open: number;
@@ -236,11 +237,18 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   const srLinesRef = useRef<IPriceLine[]>([]);
   const markersRef = useRef<ISeriesMarkersPluginApi<any> | null>(null);
 
-  // 1. Initialize Lightweight Charts instance
+  // The series lifecycle is keyed by instrument + RESOLVED timeframe. Every
+  // switch tears the old series down and rebuilds from scratch so no US100 price
+  // scale can survive into an XAU chart (or the reverse).
+  const resolvedTimeframe = resolveTimeframe(selectedSymbol, selectedTimeframe);
+  const instrumentKey = `${selectedSymbol}:${resolvedTimeframe}`;
+  const instrumentKeyRef = useRef<string>(instrumentKey);
+  instrumentKeyRef.current = instrumentKey;
+
+  // 1. Chart shell — created once. Series are attached by effect 1b below.
   useEffect(() => {
     if (!chartContainerRef.current) return;
 
-    // Clean up if already exists
     if (chartRef.current) {
       chartRef.current.remove();
       chartRef.current = null;
@@ -279,9 +287,11 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         borderColor: T.border,
         timeVisible: true,
         secondsVisible: false,
+        rightOffset: 4,
       },
       rightPriceScale: {
         borderColor: T.border,
+        autoScale: true,
         scaleMargins: {
           top: 0.08,
           bottom: 0.22,
@@ -304,35 +314,115 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       autoSize: true,
     });
 
-    // 2. Add Candlestick Series with High-Tech Dark / Neon theme
+    // Crosshair readout reads through refs so it always targets the CURRENT series.
+    chart.subscribeCrosshairMove((param) => {
+      const candleSeries = candleSeriesRef.current;
+      const volumeSeries = volumeSeriesRef.current;
+      if (
+        !candleSeries ||
+        param.point === undefined ||
+        !param.time ||
+        param.point.x < 0 ||
+        param.point.x > container.clientWidth ||
+        param.point.y < 0 ||
+        param.point.y > container.clientHeight
+      ) {
+        setHoveredCandle(null);
+        return;
+      }
+      const cData = param.seriesData.get(candleSeries) as any;
+      if (!cData) return;
+      const vData = volumeSeries ? (param.seriesData.get(volumeSeries) as any) : null;
+      setHoveredCandle({
+        time: typeof param.time === 'number'
+          ? new Date(param.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : String(param.time),
+        open: cData.open,
+        high: cData.high,
+        low: cData.low,
+        close: cData.close,
+        volume: vData?.value ?? 0,
+      });
+    });
+
+    chartRef.current = chart;
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      if (!entries || entries.length === 0) return;
+      const { width, height } = entries[0].contentRect;
+      if (width > 0 && height > 0) {
+        chart.applyOptions({ width, height });
+      }
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      resizeObserver.disconnect();
+      smcLinesRef.current = [];
+      srLinesRef.current = [];
+      markersRef.current = null;
+      candleSeriesRef.current = null;
+      volumeSeriesRef.current = null;
+      ema20SeriesRef.current = null;
+      ema50SeriesRef.current = null;
+      chart.remove();
+      chartRef.current = null;
+    };
+  }, []);
+
+  // 1b. Series lifecycle — DESTROY then REBUILD whenever symbol or timeframe
+  // changes. Never reuse a series that still carries the previous instrument's
+  // price scale.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    // Remove markers plugin first, then every series it is attached to.
+    markersRef.current = null;
+    for (const ref of [candleSeriesRef, volumeSeriesRef, ema20SeriesRef, ema50SeriesRef]) {
+      const series = ref.current;
+      if (!series) continue;
+      try {
+        chart.removeSeries(series);
+      } catch {
+        // Series may already be gone after a hard reset.
+      }
+      ref.current = null;
+    }
+    smcLinesRef.current = [];
+    srLinesRef.current = [];
+
+    // Drop stale bars so the empty/loading state renders instead of a blank scale.
+    setCandles([]);
+    setHoveredCandle(null);
+    setIndicatorData(null);
+    setLiquidityZones(null);
+    setStructureData(null);
+    setLoadState('loading');
+
+    const priceFormat = {
+      type: 'price' as const,
+      precision: priceDecimals,
+      minMove: 0.01,
+    };
+
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: T.profit, // profit green
-      downColor: T.loss, // loss red
+      upColor: T.profit,
+      downColor: T.loss,
       borderVisible: false,
       wickUpColor: T.profit,
       wickDownColor: T.loss,
-      priceFormat: {
-        type: 'price',
-        precision: priceDecimals,
-        minMove: 0.01,
-      },
+      priceFormat,
     });
 
-    // 3. Add Volume Histogram Series as overlay pane at bottom 20%
     const volumeSeries = chart.addSeries(HistogramSeries, {
-      priceFormat: {
-        type: 'volume',
-      },
-      priceScaleId: '', // Overlay pane
+      priceFormat: { type: 'volume' },
+      priceScaleId: '',
     });
     volumeSeries.priceScale().applyOptions({
-      scaleMargins: {
-        top: 0.8,
-        bottom: 0,
-      },
+      scaleMargins: { top: 0.8, bottom: 0 },
     });
 
-    // 4. EMA 20 (violet) & EMA 50 (lavender) — thin, brand accent only
     const ema20Series = chart.addSeries(LineSeries, {
       color: T.ema20,
       lineWidth: 1,
@@ -351,66 +441,15 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       title: 'EMA 50',
     });
 
-    // 5. Crosshair Hover Subscription for Interactive Terminal Header
-    chart.subscribeCrosshairMove((param) => {
-      if (
-        param.point === undefined ||
-        !param.time ||
-        param.point.x < 0 ||
-        param.point.x > container.clientWidth ||
-        param.point.y < 0 ||
-        param.point.y > container.clientHeight
-      ) {
-        setHoveredCandle(null);
-      } else {
-        const cData = param.seriesData.get(candleSeries) as any;
-        if (cData) {
-          const vData = param.seriesData.get(volumeSeries) as any;
-          setHoveredCandle({
-            time: typeof param.time === 'number'
-              ? new Date(param.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-              : String(param.time),
-            open: cData.open,
-            high: cData.high,
-            low: cData.low,
-            close: cData.close,
-            volume: vData?.value ?? 0,
-          });
-        }
-      }
-    });
-
-    // Save refs
-    chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     volumeSeriesRef.current = volumeSeries;
     ema20SeriesRef.current = ema20Series;
     ema50SeriesRef.current = ema50Series;
     markersRef.current = createSeriesMarkers(candleSeries, []);
 
-    // Handle container resize
-    const resizeObserver = new ResizeObserver((entries) => {
-      if (!entries || entries.length === 0) return;
-      const { width, height } = entries[0].contentRect;
-      if (width > 0 && height > 0) {
-        chart.applyOptions({ width, height });
-      }
-    });
-    resizeObserver.observe(container);
-
-    return () => {
-      resizeObserver.disconnect();
-      smcLinesRef.current = [];
-      srLinesRef.current = [];
-      markersRef.current = null;
-      chart.remove();
-      chartRef.current = null;
-      candleSeriesRef.current = null;
-      volumeSeriesRef.current = null;
-      ema20SeriesRef.current = null;
-      ema50SeriesRef.current = null;
-    };
-  }, []);
+    // Fresh price scale: auto-scale on, no inherited min/max from the old series.
+    chart.priceScale('right').applyOptions({ autoScale: true });
+  }, [instrumentKey, priceDecimals, selectedSymbol]);
 
   // 2. Fetch Base Historical (CLOSED) Candlesticks from FastAPI backend.
   // The snapshot's live_quote is only used to seed the forming bar immediately
@@ -418,10 +457,15 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   // Every request is raced against a 4s timeout and always resolves the view to
   // ready / empty / error — never an infinite spinner (US100 5m included).
   const loadChartData = useCallback(async () => {
-    if (isLoadingHistoryRef.current) return;
-    isLoadingHistoryRef.current = true;
     const requestSymbol = selectedSymbol;
     const tfQuery = resolveTimeframe(requestSymbol, selectedTimeframe);
+    const requestKey = `${requestSymbol}:${tfQuery}`;
+
+    // A request for a DIFFERENT instrument must never be skipped just because
+    // the previous one is still in flight, or the new series stays blank.
+    if (isLoadingHistoryRef.current && inflightKeyRef.current === requestKey) return;
+    inflightKeyRef.current = requestKey;
+    isLoadingHistoryRef.current = true;
     setLoadState((prev) => (prev === 'ready' ? prev : 'loading'));
     setLoadError(null);
     try {
@@ -478,7 +522,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         }
       }
 
-      if (selectedSymbolRef.current !== requestSymbol) {
+      if (selectedSymbolRef.current !== requestSymbol || instrumentKeyRef.current !== requestKey) {
         return;
       }
 
@@ -520,7 +564,8 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         setIsRealData(true);
         setLoadState('ready');
 
-        // Feed TradingView Lightweight Charts
+        // Feed lightweight-charts, then explicitly re-fit BOTH axes: the price
+        // scale must be recomputed from THIS instrument's data, never inherited.
         if (candleSeriesRef.current && volumeSeriesRef.current) {
           candleSeriesRef.current.setData(
             cleanCandles.map((c) => ({
@@ -549,12 +594,18 @@ export const TradingChart: React.FC<TradingChartProps> = ({
             );
           }
 
-          chartRef.current?.timeScale().fitContent();
+          const chart = chartRef.current;
+          if (chart) {
+            // No manual setPriceRange anywhere — autoScale + fit is the only path.
+            chart.priceScale('right').applyOptions({ autoScale: true });
+            chart.timeScale().fitContent();
+          }
         }
       } else {
         setCandles([]);
         setIsRealData(false);
         setLoadState('empty');
+        chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
       }
 
       if (indData) setIndicatorData(indData);
@@ -562,7 +613,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       if (structData) setStructureData(structData);
     } catch (err: any) {
       console.warn('[TradingChart] Error loading candle data:', err);
-      if (selectedSymbolRef.current === requestSymbol) {
+      if (selectedSymbolRef.current === requestSymbol && instrumentKeyRef.current === requestKey) {
         setCandles([]);
         setIsRealData(false);
         setLoadState('error');
@@ -570,6 +621,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       }
     } finally {
       isLoadingHistoryRef.current = false;
+      if (inflightKeyRef.current === requestKey) inflightKeyRef.current = null;
     }
   }, [selectedSymbol, selectedTimeframe, priceDecimals]);
 
@@ -912,7 +964,10 @@ export const TradingChart: React.FC<TradingChartProps> = ({
               return (
                 <button
                   key={sym}
-                  onClick={() => onSymbolChange(sym)}
+                  onClick={() => {
+                    onSymbolChange(sym);
+                    setSelectedTimeframe((prev) => resolveTimeframe(sym, prev));
+                  }}
                   className={`min-h-[44px] sm:min-h-[32px] md:min-h-0 px-2.5 py-1 text-xs font-bold rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer touch-manipulation ${
                     selectedSymbol === sym
                       ? isOrb
@@ -934,7 +989,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
                 key={tf}
                 onClick={() => setSelectedTimeframe(tf)}
                 className={`min-h-[44px] sm:min-h-[32px] md:min-h-0 min-w-[38px] sm:min-w-0 snap-start px-2.5 py-1 text-xs font-semibold rounded flex items-center justify-center transition-colors cursor-pointer touch-manipulation shrink-0 ${
-                  selectedTimeframe === tf
+                  resolvedTimeframe === tf
                     ? 'bg-[#171126] text-neon-lavender border border-neon-lavender/30'
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
@@ -1154,7 +1209,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         {candles.length === 0 && loadState === 'loading' && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#080711]/80 text-ink-muted font-mono text-xs">
             <Activity className="w-6 h-6 animate-pulse text-neon-lavender mb-2" />
-            <span>Loading {timeframeLabel(selectedTimeframe)} candles…</span>
+            <span>Loading {timeframeLabel(resolvedTimeframe)} candles…</span>
             <span className="mt-1 text-[10px] text-ink-faint">4s request timeout</span>
           </div>
         )}
@@ -1163,7 +1218,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#080711]/85 px-6 text-center font-mono text-xs text-ink-muted">
             <CandlestickChart className="w-6 h-6 text-neon-lavender/60" />
             <span className="font-semibold text-ink">
-              No {timeframeLabel(selectedTimeframe)} candles for {selectedSymbol} yet
+              No {timeframeLabel(resolvedTimeframe)} candles for {selectedSymbol} yet
             </span>
             <span className="max-w-xs text-[10px] text-ink-faint">
               {selectedSymbol === 'US100'
