@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   createChart,
+  createSeriesMarkers,
   CandlestickSeries,
   HistogramSeries,
   LineSeries,
@@ -9,20 +10,29 @@ import {
   ColorType,
   IChartApi,
   ISeriesApi,
+  ISeriesMarkersPluginApi,
   IPriceLine,
+  SeriesMarker,
   UTCTimestamp,
 } from 'lightweight-charts';
 import {
   Layers,
-  Sparkles,
   RefreshCw,
   TrendingUp,
+  TrendingDown,
   Activity,
-  Maximize2,
-  Crosshair,
-  ShieldAlert,
+  AlertTriangle,
+  CandlestickChart,
 } from 'lucide-react';
 import { PairSymbol, TradeSignal } from '../types';
+import {
+  CHART_THEME as T,
+  CHART_FETCH_TIMEOUT_MS,
+  INSTRUMENT_TIMEFRAMES,
+  resolveTimeframe,
+  timeframeLabel,
+  withTimeout,
+} from '../config/chartTheme';
 import {
   quantViewApi,
   BackendFairValueGap,
@@ -122,6 +132,34 @@ function deduplicateAndSortCandles(candles: FormedCandle[]): FormedCandle[] {
   return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
+// Resolve a signal's timestamp onto the nearest candle at or before it.
+// Accepts ISO timestamps and the formatted "HH:MM UTC" labels used by cards.
+function matchSignalCandleTime(
+  timestamp: string | undefined,
+  candles: FormedCandle[],
+): number | null {
+  if (!timestamp || candles.length === 0) return null;
+
+  let target: number;
+  if (/\d{4}-\d{2}-\d{2}/.test(timestamp)) {
+    target = parseToUnixSeconds(timestamp);
+  } else {
+    const match = timestamp.match(/(\d{1,2}):(\d{2})/);
+    if (!match) return null;
+    const last = candles[candles.length - 1];
+    const anchor = new Date(last.time * 1000);
+    anchor.setUTCHours(Number(match[1]), Number(match[2]), 0, 0);
+    target = Math.floor(anchor.getTime() / 1000);
+  }
+
+  let best: number | null = null;
+  for (const candle of candles) {
+    if (candle.time <= target) best = candle.time;
+    else break;
+  }
+  return best;
+}
+
 // Project the fast quote onto the newest bar only when it strictly matches selectedSymbol.
 function projectFormingQuote(
   bar: FormedCandle,
@@ -138,11 +176,15 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   signals,
   activeSignal,
 }) => {
-  const [selectedTimeframe, setSelectedTimeframe] = useState<string>('15m');
+  const [selectedTimeframe, setSelectedTimeframe] = useState<string>(
+    INSTRUMENT_TIMEFRAMES[selectedSymbol].primary,
+  );
   const [showEMA, setShowEMA] = useState<boolean>(true);
   const [showSR, setShowSR] = useState<boolean>(true);
   const [showFVG, setShowFVG] = useState<boolean>(true);
   const [candles, setCandles] = useState<FormedCandle[]>([]);
+  const [loadState, setLoadState] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle');
+  const [loadError, setLoadError] = useState<string | null>(null);
   // Trade overlay source of truth: /api/v1/paper/positions?status=OPEN only.
   const [openPositions, setOpenPositions] = useState<BackendPosition[]>([]);
   // Fast quote from the SAME endpoint/cache as the left panel. It alone drives
@@ -192,6 +234,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   const ema50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const smcLinesRef = useRef<IPriceLine[]>([]);
   const srLinesRef = useRef<IPriceLine[]>([]);
+  const markersRef = useRef<ISeriesMarkersPluginApi<any> | null>(null);
 
   // 1. Initialize Lightweight Charts instance
   useEffect(() => {
@@ -207,37 +250,38 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
     const chart = createChart(container, {
       layout: {
-        background: { type: ColorType.Solid, color: '#090a0f' },
-        textColor: '#94a3b8',
+        background: { type: ColorType.Solid, color: T.background },
+        textColor: T.text,
         fontFamily: 'JetBrains Mono, Menlo, monospace',
         fontSize: 11,
+        attributionLogo: false,
       },
       grid: {
-        vertLines: { color: 'rgba(255, 255, 255, 0.04)' },
-        horzLines: { color: 'rgba(255, 255, 255, 0.04)' },
+        vertLines: { color: T.grid, style: LineStyle.Dotted },
+        horzLines: { color: T.grid, style: LineStyle.Dotted },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: 'rgba(0, 230, 118, 0.4)',
+          color: T.crosshair,
           width: 1,
-          style: LineStyle.Dashed,
-          labelBackgroundColor: '#161922',
+          style: LineStyle.Dotted,
+          labelBackgroundColor: T.crosshairLabelBg,
         },
         horzLine: {
-          color: 'rgba(0, 230, 118, 0.4)',
+          color: T.crosshair,
           width: 1,
-          style: LineStyle.Dashed,
-          labelBackgroundColor: '#161922',
+          style: LineStyle.Dotted,
+          labelBackgroundColor: T.crosshairLabelBg,
         },
       },
       timeScale: {
-        borderColor: 'rgba(255, 255, 255, 0.1)',
+        borderColor: T.border,
         timeVisible: true,
         secondsVisible: false,
       },
       rightPriceScale: {
-        borderColor: 'rgba(255, 255, 255, 0.1)',
+        borderColor: T.border,
         scaleMargins: {
           top: 0.08,
           bottom: 0.22,
@@ -262,11 +306,11 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
     // 2. Add Candlestick Series with High-Tech Dark / Neon theme
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: '#00e676', // Neon Green
-      downColor: '#ff3366', // Neon Red/Pink
+      upColor: T.profit, // profit green
+      downColor: T.loss, // loss red
       borderVisible: false,
-      wickUpColor: '#00e676',
-      wickDownColor: '#ff3366',
+      wickUpColor: T.profit,
+      wickDownColor: T.loss,
       priceFormat: {
         type: 'price',
         precision: priceDecimals,
@@ -288,18 +332,20 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       },
     });
 
-    // 4. Add EMA 20 (Neon Purple) & EMA 50 (Neon Cyan)
+    // 4. EMA 20 (violet) & EMA 50 (lavender) — thin, brand accent only
     const ema20Series = chart.addSeries(LineSeries, {
-      color: '#a855f7',
-      lineWidth: 2,
+      color: T.ema20,
+      lineWidth: 1,
+      lineStyle: LineStyle.Dotted,
       priceLineVisible: false,
       lastValueVisible: false,
       title: 'EMA 20',
     });
 
     const ema50Series = chart.addSeries(LineSeries, {
-      color: '#00e5ff',
-      lineWidth: 2,
+      color: T.ema50,
+      lineWidth: 1,
+      lineStyle: LineStyle.Dotted,
       priceLineVisible: false,
       lastValueVisible: false,
       title: 'EMA 50',
@@ -340,6 +386,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
     volumeSeriesRef.current = volumeSeries;
     ema20SeriesRef.current = ema20Series;
     ema50SeriesRef.current = ema50Series;
+    markersRef.current = createSeriesMarkers(candleSeries, []);
 
     // Handle container resize
     const resizeObserver = new ResizeObserver((entries) => {
@@ -355,6 +402,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       resizeObserver.disconnect();
       smcLinesRef.current = [];
       srLinesRef.current = [];
+      markersRef.current = null;
       chart.remove();
       chartRef.current = null;
       candleSeriesRef.current = null;
@@ -367,10 +415,15 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   // 2. Fetch Base Historical (CLOSED) Candlesticks from FastAPI backend.
   // The snapshot's live_quote is only used to seed the forming bar immediately
   // after a history reload — never as a source for CLOSED candles.
+  // Every request is raced against a 4s timeout and always resolves the view to
+  // ready / empty / error — never an infinite spinner (US100 5m included).
   const loadChartData = useCallback(async () => {
     if (isLoadingHistoryRef.current) return;
     isLoadingHistoryRef.current = true;
     const requestSymbol = selectedSymbol;
+    const tfQuery = resolveTimeframe(requestSymbol, selectedTimeframe);
+    setLoadState((prev) => (prev === 'ready' ? prev : 'loading'));
+    setLoadError(null);
     try {
       let rawCandles: any[] = [];
       let indData: any = null;
@@ -378,10 +431,9 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       let structData: any = null;
 
       if (requestSymbol === 'US100') {
-        const tfQuery = selectedTimeframe === '1D' ? '1d' : selectedTimeframe;
         const [candlesRes, quoteRes] = await Promise.allSettled([
-          quantViewApi.getCandles('US100', tfQuery, 120),
-          quantViewApi.getQuote('US100'),
+          withTimeout(quantViewApi.getCandles('US100', tfQuery, 120), CHART_FETCH_TIMEOUT_MS),
+          withTimeout(quantViewApi.getQuote('US100'), CHART_FETCH_TIMEOUT_MS),
         ]);
         if (candlesRes.status === 'fulfilled') rawCandles = candlesRes.value.data || [];
         if (
@@ -397,7 +449,10 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       } else {
         try {
           // One cached round-trip instead of four parallel GETs.
-          const snapRes = await quantViewApi.getDashboardSnapshot(requestSymbol, selectedTimeframe);
+          const snapRes = await withTimeout(
+            quantViewApi.getDashboardSnapshot(requestSymbol, tfQuery),
+            CHART_FETCH_TIMEOUT_MS,
+          );
           rawCandles = snapRes.data.candles || [];
           const snapLiveQuote = snapRes.data.live_quote;
           if (
@@ -411,10 +466,10 @@ export const TradingChart: React.FC<TradingChartProps> = ({
           structData = snapRes.data.structure;
         } catch {
           const [candlesRes, indRes, liqRes, structRes] = await Promise.allSettled([
-            quantViewApi.getCandles(requestSymbol, selectedTimeframe, 60),
-            quantViewApi.getIndicators(requestSymbol, selectedTimeframe),
-            quantViewApi.getLiquidityZones(requestSymbol, selectedTimeframe),
-            quantViewApi.getStructure(requestSymbol, selectedTimeframe),
+            withTimeout(quantViewApi.getCandles(requestSymbol, tfQuery, 60), CHART_FETCH_TIMEOUT_MS),
+            withTimeout(quantViewApi.getIndicators(requestSymbol, tfQuery), CHART_FETCH_TIMEOUT_MS),
+            withTimeout(quantViewApi.getLiquidityZones(requestSymbol, tfQuery), CHART_FETCH_TIMEOUT_MS),
+            withTimeout(quantViewApi.getStructure(requestSymbol, tfQuery), CHART_FETCH_TIMEOUT_MS),
           ]);
           if (candlesRes.status === 'fulfilled') rawCandles = candlesRes.value.data || [];
           if (indRes.status === 'fulfilled') indData = indRes.value.data;
@@ -463,6 +518,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         // Set to state
         setCandles(cleanCandles);
         setIsRealData(true);
+        setLoadState('ready');
 
         // Feed TradingView Lightweight Charts
         if (candleSeriesRef.current && volumeSeriesRef.current) {
@@ -480,7 +536,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
             cleanCandles.map((c) => ({
               time: c.time,
               value: c.volume,
-              color: c.close >= c.open ? 'rgba(0, 230, 118, 0.35)' : 'rgba(255, 51, 102, 0.35)',
+              color: c.close >= c.open ? T.volumeUp : T.volumeDown,
             }))
           );
 
@@ -498,13 +554,20 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       } else {
         setCandles([]);
         setIsRealData(false);
+        setLoadState('empty');
       }
 
       if (indData) setIndicatorData(indData);
       if (liqData) setLiquidityZones(liqData);
       if (structData) setStructureData(structData);
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[TradingChart] Error loading candle data:', err);
+      if (selectedSymbolRef.current === requestSymbol) {
+        setCandles([]);
+        setIsRealData(false);
+        setLoadState('error');
+        setLoadError(err?.message || 'Chart data unavailable');
+      }
     } finally {
       isLoadingHistoryRef.current = false;
     }
@@ -520,14 +583,11 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
   useEffect(() => {
     // Clear any previous instrument's quote immediately on symbol change and snap
-    // to each strategy's primary chart timeframe (5m for US100 ORB, 15m for Gold SMC).
+    // to that instrument's primary (and only permitted) timeframe.
     setFastQuote(null);
+    setLoadState('loading');
     liveQuoteRef.current = isQuoteApplicable(latestQuote, selectedSymbol) ? latestQuote : null;
-    if (selectedSymbol === 'US100') {
-      setSelectedTimeframe((prev) => (prev === '15m' ? '5m' : prev));
-    } else if (selectedSymbol === 'XAU/USD') {
-      setSelectedTimeframe((prev) => (prev === '5m' ? '15m' : prev));
-    }
+    setSelectedTimeframe((prev) => resolveTimeframe(selectedSymbol, prev));
   }, [selectedSymbol]);
 
   useEffect(() => {
@@ -711,14 +771,14 @@ export const TradingChart: React.FC<TradingChartProps> = ({
     });
   }, [activeQuote, selectedSymbol, selectedTimeframe, showEMA]);
 
-  // 4. Trade overlay — bound exclusively to the open-position ledger.
-  // Raw/historical signals are NEVER a source. Every tracked price line is
-  // explicitly removed when no open position exists for this symbol.
+  // 4. Trade overlay price lines. An open position is authoritative; when none
+  // exists the active signal previews its levels as lighter dotted guides.
+  // Every tracked price line is removed when neither source applies.
   useEffect(() => {
     if (!candleSeriesRef.current) return;
     const series = candleSeriesRef.current;
 
-    // Always clear first, including the zero-open-positions case.
+    // Always clear first, including the no-setup case.
     smcLinesRef.current.forEach((line) => {
       try {
         series.removePriceLine(line);
@@ -726,61 +786,76 @@ export const TradingChart: React.FC<TradingChartProps> = ({
     });
     smcLinesRef.current = [];
 
-    if (!activePosition) return;
+    const isLive = !!activePosition;
+    const levels = activePosition
+      ? {
+          entry: activePosition.entry_price,
+          sl: activePosition.stop_loss,
+          tp: activePosition.take_profit_1,
+          tp1: activePosition.take_profit_2,
+        }
+      : activeSignal && activeSignal.hasActiveSignal
+        ? {
+            entry: activeSignal.entryPrice,
+            sl: activeSignal.stopLoss,
+            tp: activeSignal.takeProfit1,
+            tp1: activeSignal.takeProfit2,
+          }
+        : null;
 
-    const entry = activePosition.entry_price;
-    const sl = activePosition.stop_loss;
-    const tp1 = activePosition.take_profit_1;
-    const tp2 = activePosition.take_profit_2;
+    if (!levels) return;
 
-    if (typeof entry === 'number' && entry > 0) {
-      const entryLine = series.createPriceLine({
-        price: entry,
-        color: '#00e5ff',
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: `ENTRY: ${formatPrice(selectedSymbol, entry)}`,
+    const draw = (price: number | null | undefined, color: string, prefix: string) => {
+      if (typeof price !== 'number' || price <= 0) return;
+      smcLinesRef.current.push(
+        series.createPriceLine({
+          price,
+          color,
+          lineWidth: isLive ? 1 : 1,
+          lineStyle: isLive ? LineStyle.Dashed : LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: `${prefix} ${formatPrice(selectedSymbol, price)}`,
+        }),
+      );
+    };
+
+    draw(levels.entry, T.entry, 'ENTRY');
+    draw(levels.sl, T.sl, 'SL');
+    draw(levels.tp, T.tp, 'TP');
+    draw(levels.tp1, T.tp, 'TP1');
+  }, [activePosition, activeSignal, selectedSymbol, candles]);
+
+  // 4b. Signal markers at the signal candle — LONG up / SHORT down, tooltip
+  // carries strategy + confluence score. Historical signals only.
+  useEffect(() => {
+    if (!markersRef.current) return;
+
+    const markers: SeriesMarker<UTCTimestamp>[] = [];
+    const strategy = selectedSymbol === 'US100' ? 'ORB' : 'SMC';
+
+    (signals || [])
+      .filter(
+        (s) =>
+          s.symbol === selectedSymbol &&
+          (s.direction === 'BUY' || s.direction === 'SELL') &&
+          s.timeframe,
+      )
+      .slice(-12)
+      .forEach((sig) => {
+        const time = matchSignalCandleTime(sig.timestamp, candles);
+        if (time == null) return;
+        const isLong = sig.direction === 'BUY';
+        markers.push({
+          time: time as UTCTimestamp,
+          position: isLong ? 'belowBar' : 'aboveBar',
+          color: isLong ? T.profit : T.loss,
+          shape: isLong ? 'arrowUp' : 'arrowDown',
+          text: `${strategy} ${sig.confluenceScore}/100`,
+        });
       });
-      smcLinesRef.current.push(entryLine);
-    }
 
-    if (typeof sl === 'number' && sl > 0) {
-      const slLine = series.createPriceLine({
-        price: sl,
-        color: '#ff3366',
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: `SL: ${formatPrice(selectedSymbol, sl)}`,
-      });
-      smcLinesRef.current.push(slLine);
-    }
-
-    if (typeof tp1 === 'number' && tp1 > 0) {
-      const tp1Line = series.createPriceLine({
-        price: tp1,
-        color: '#00e676',
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: `TP1: ${formatPrice(selectedSymbol, tp1)}`,
-      });
-      smcLinesRef.current.push(tp1Line);
-    }
-
-    if (typeof tp2 === 'number' && tp2 > 0) {
-      const tp2Line = series.createPriceLine({
-        price: tp2,
-        color: '#00b0ff',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        axisLabelVisible: true,
-        title: `TP2: ${formatPrice(selectedSymbol, tp2)}`,
-      });
-      smcLinesRef.current.push(tp2Line);
-    }
-  }, [activePosition, selectedSymbol, candles]);
+    markersRef.current.setMarkers(markers);
+  }, [signals, selectedSymbol, candles]);
 
   // 5. Support / Resistance Levels on Chart
   useEffect(() => {
@@ -800,11 +875,11 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         const avgPrice = (zone.price_low + zone.price_high) / 2;
         const srLine = series.createPriceLine({
           price: avgPrice,
-          color: isSupport ? '#00d2ff' : '#e040fb',
+          color: isSupport ? T.support : T.resistance,
           lineWidth: 1,
-          lineStyle: LineStyle.SparseDotted,
+          lineStyle: LineStyle.Dotted,
           axisLabelVisible: true,
-          title: `${isSupport ? 'SUPP' : 'RES'} (${zone.strength?.toFixed(0) || 'SMC'}%)`,
+          title: `${isSupport ? 'SUPP' : 'RES'} ${formatPrice(selectedSymbol, avgPrice)}`,
         });
         srLinesRef.current.push(srLine);
       });
@@ -822,8 +897,8 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   const displayCandle = hoveredCandle || lastCandle;
   const isDisplayGreen = displayCandle ? displayCandle.close >= displayCandle.open : true;
 
-  // Badge and legend follow the open-position ledger, never signal props.
-  // `signals` / `activeSignal` are intentionally unused for overlay state.
+  // Badge and legend follow the open-position ledger; signal props only supply
+  // preview price lines and historical markers.
 
   return (
     <div className="relative min-w-0 w-full overflow-hidden p-3.5 sm:p-5 space-y-3 font-sans">
@@ -852,19 +927,19 @@ export const TradingChart: React.FC<TradingChartProps> = ({
             })}
           </div>
 
-          {/* Timeframe Select (Supports 1m, 5m, 15m, 1h, 4h, 1D) - Horizontally Scrollable on Mobile */}
+          {/* Timeframe gate — only timeframes the instrument's table actually has */}
           <div className="flex items-center p-0.5 rounded-lg bg-[#0a0b10] border border-[#1d2230] overflow-x-auto max-w-full snap-x scrollbar-none touch-pan-x">
-            {['1m', '5m', '15m', '1h', '4h', '1D'].map((tf) => (
+            {INSTRUMENT_TIMEFRAMES[selectedSymbol].allowed.map((tf) => (
               <button
                 key={tf}
                 onClick={() => setSelectedTimeframe(tf)}
                 className={`min-h-[44px] sm:min-h-[32px] md:min-h-0 min-w-[38px] sm:min-w-0 snap-start px-2.5 py-1 text-xs font-semibold rounded flex items-center justify-center transition-colors cursor-pointer touch-manipulation shrink-0 ${
                   selectedTimeframe === tf
-                    ? 'bg-[#161922] text-cyan-400 border border-[#1d2230]'
+                    ? 'bg-[#171126] text-neon-lavender border border-neon-lavender/30'
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
-                {tf}
+                {timeframeLabel(tf)}
               </button>
             ))}
           </div>
@@ -890,24 +965,24 @@ export const TradingChart: React.FC<TradingChartProps> = ({
           <span
             className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center gap-1 shrink-0 ${
               isRealData
-                ? 'bg-[#00e676]/10 text-[#00e676] border-[#00e676]/30'
+                ? 'bg-profit/10 text-profit-bright border-profit/30'
                 : 'bg-zinc-800 text-zinc-400 border-zinc-700'
             }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00e676] animate-pulse" />
-            <span className="hidden xs:inline">{isRealData ? 'LIGHTWEIGHT CHARTS (TV)' : 'AWAITING DATA'}</span>
-            <span className="xs:hidden">{isRealData ? 'TV CHART' : 'WAITING'}</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-profit animate-pulse" />
+            <span className="hidden xs:inline">{isRealData ? 'LIGHTWEIGHT CHARTS' : 'AWAITING DATA'}</span>
+            <span className="xs:hidden">{isRealData ? 'CHART' : 'WAITING'}</span>
           </span>
 
           <button
             onClick={() => setShowEMA(!showEMA)}
             className={`min-h-[44px] md:min-h-0 px-2.5 sm:px-3 py-1.5 sm:py-1 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 cursor-pointer touch-manipulation ${
               showEMA
-                ? 'bg-purple-500/10 text-purple-300 border-purple-500/30'
+                ? 'bg-neon-violet/15 text-neon-lavender border-neon-lavender/30'
                 : 'bg-[#0a0b10] text-slate-500 border-[#1d2230]'
             }`}
           >
-            <Layers className="w-3.5 h-3.5 text-purple-400" />
+            <Layers className="w-3.5 h-3.5 text-neon-lavender" />
             <span>EMA 20/50</span>
           </button>
 
@@ -915,17 +990,18 @@ export const TradingChart: React.FC<TradingChartProps> = ({
             onClick={() => setShowSR(!showSR)}
             className={`min-h-[44px] md:min-h-0 px-2.5 sm:px-3 py-1.5 sm:py-1 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 cursor-pointer touch-manipulation ${
               showSR
-                ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                ? 'bg-neon-violet/15 text-neon-lavender border-neon-lavender/30'
                 : 'bg-[#0a0b10] text-slate-500 border-[#1d2230]'
             }`}
           >
-            <Layers className="w-3.5 h-3.5 text-cyan-400" />
+            <Layers className="w-3.5 h-3.5 text-neon-lavender" />
             <span>S/R {liquidityZones?.sr_zones?.length ? `(${liquidityZones.sr_zones.length})` : ''}</span>
           </button>
 
           <button
             onClick={loadChartData}
             title="Reload Chart Data"
+            aria-label="Reload chart data"
             className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center p-2 md:p-1 rounded-lg bg-[#0a0b10] hover:bg-zinc-800 text-slate-400 hover:text-white border border-[#1d2230] transition-colors cursor-pointer touch-manipulation shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -935,18 +1011,18 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
       {/* Technical Indicators & Macro Bias Bar */}
       {indicatorData && (
-        <div className="flex items-center justify-between gap-x-4 gap-y-2 text-[11px] px-2.5 py-1 rounded bg-[#0a0b10] border border-[#1d2230] flex-wrap">
+        <div className="flex items-center justify-between gap-x-4 gap-y-2 text-[11px] px-2.5 py-1 rounded bg-[#0a0b10] border border-[#1d2230] flex-wrap tabular-nums">
           <div className="flex items-center gap-x-4 gap-y-2 flex-wrap">
             {/* RSI */}
             <div className="flex items-center gap-1">
               <span className="text-slate-500">RSI (14):</span>
               <span
-                className={`font-bold ${
+                className={`font-bold tabular-nums ${
                   (indicatorData.rsi?.rsi_value || 50) > 70
-                    ? 'text-[#ff3366]'
+                    ? 'text-loss'
                     : (indicatorData.rsi?.rsi_value || 50) < 30
-                    ? 'text-[#00e676]'
-                    : 'text-cyan-400'
+                    ? 'text-profit'
+                    : 'text-neon-lavender'
                 }`}
               >
                 {indicatorData.rsi?.rsi_value?.toFixed(1) || '--'}
@@ -959,7 +1035,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
             {/* ATR */}
             <div className="flex items-center gap-1">
               <span className="text-slate-500">ATR:</span>
-              <span className="text-slate-200 font-bold">
+              <span className="text-slate-200 font-bold tabular-nums">
                 {indicatorData.atr?.atr_pips ? `${indicatorData.atr.atr_pips.toFixed(1)}p` : '--'}
               </span>
               <span className="text-slate-500 text-[10px]">
@@ -973,9 +1049,9 @@ export const TradingChart: React.FC<TradingChartProps> = ({
               <span
                 className={`font-bold ${
                   indicatorData.ema?.ema_trend?.includes('BULLISH')
-                    ? 'text-[#00e676]'
+                    ? 'text-profit'
                     : indicatorData.ema?.ema_trend?.includes('BEARISH')
-                    ? 'text-[#ff3366]'
+                    ? 'text-loss'
                     : 'text-slate-300'
                 }`}
               >
@@ -985,15 +1061,15 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
             {/* Key Support & Resistance */}
             {structureData && (
-              <div className="hidden lg:flex items-center gap-3 text-slate-400">
+              <div className="hidden lg:flex items-center gap-3 text-slate-400 tabular-nums">
                 {structureData.key_support && (
                   <span>
-                    Supp: <strong className="text-[#00e676]">{formatPrice(selectedSymbol, structureData.key_support)}</strong>
+                    Supp: <strong className="text-profit">{formatPrice(selectedSymbol, structureData.key_support)}</strong>
                   </span>
                 )}
                 {structureData.key_resistance && (
                   <span>
-                    Res: <strong className="text-[#ff3366]">{formatPrice(selectedSymbol, structureData.key_resistance)}</strong>
+                    Res: <strong className="text-loss">{formatPrice(selectedSymbol, structureData.key_resistance)}</strong>
                   </span>
                 )}
               </div>
@@ -1004,11 +1080,11 @@ export const TradingChart: React.FC<TradingChartProps> = ({
           <div className="flex items-center gap-1.5">
             <span className="text-slate-500">Bias:</span>
             <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border tabular-nums ${
                 indicatorData.confluence_bias?.includes('BULLISH')
-                  ? 'bg-[#00e676]/10 text-[#00e676] border-[#00e676]/30'
+                  ? 'bg-profit/10 text-profit border-profit/30'
                   : indicatorData.confluence_bias?.includes('BEARISH')
-                  ? 'bg-[#ff3366]/10 text-[#ff3366] border-[#ff3366]/30'
+                  ? 'bg-loss/10 text-loss border-loss/30'
                   : 'bg-slate-800 text-slate-300 border-slate-700'
               }`}
             >
@@ -1019,24 +1095,24 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         </div>
       )}
 
-      {/* OHLCV Bar: Real-time Forming Candle Feed (labels hidden on mobile) */}
-      <div className="flex items-center justify-between gap-3 text-xs md:text-[11px] px-2.5 py-1.5 rounded-xl bg-white/[0.03] border border-white/10 overflow-x-auto font-mono">
-        <div className="flex items-center gap-3.5 text-slate-400 whitespace-nowrap">
+      {/* Crosshair readout — OHLCV + live RSI / ATR / bias, tabular figures */}
+      <div className="flex items-center justify-between gap-3 text-xs md:text-[11px] px-2.5 py-1.5 rounded-xl bg-white/[0.03] border border-white/10 overflow-x-auto font-mono tabular-nums">
+        <div className="flex items-center gap-3.5 whitespace-nowrap">
           <span>
             <span className="hidden md:inline">O: </span>
             <strong className="text-slate-200">{displayCandle ? formatPrice(selectedSymbol, displayCandle.open) : '--'}</strong>
           </span>
           <span>
             <span className="hidden md:inline">H: </span>
-            <strong className="text-[#00e676]">{displayCandle ? formatPrice(selectedSymbol, displayCandle.high) : '--'}</strong>
+            <strong className="text-profit">{displayCandle ? formatPrice(selectedSymbol, displayCandle.high) : '--'}</strong>
           </span>
           <span>
             <span className="hidden md:inline">L: </span>
-            <strong className="text-[#ff3366]">{displayCandle ? formatPrice(selectedSymbol, displayCandle.low) : '--'}</strong>
+            <strong className="text-loss">{displayCandle ? formatPrice(selectedSymbol, displayCandle.low) : '--'}</strong>
           </span>
           <span>
             <span className="hidden md:inline">C: </span>
-            <strong className={isDisplayGreen ? 'text-[#00e676]' : 'text-[#ff3366]'}>
+            <strong className={isDisplayGreen ? 'text-profit' : 'text-loss'}>
               {displayCandle ? formatPrice(selectedSymbol, displayCandle.close) : '--'}
             </strong>
           </span>
@@ -1046,72 +1122,125 @@ export const TradingChart: React.FC<TradingChartProps> = ({
               <strong className="text-slate-200">{displayCandle.volume.toLocaleString()}</strong>
             </span>
           )}
+
+          {indicatorData && (
+            <>
+              <span className="text-slate-500">
+                RSI <strong className="text-slate-200">{indicatorData.rsi?.rsi_value?.toFixed(1) || '--'}</strong>
+              </span>
+              <span className="text-slate-500">
+                ATR <strong className="text-slate-200">{indicatorData.atr?.atr_pips?.toFixed(1) || '--'}</strong>
+              </span>
+              <span className="text-slate-500">
+                BIAS <strong className="text-neon-lavender">{indicatorData.confluence_bias || '--'}</strong>
+              </span>
+            </>
+          )}
         </div>
 
         <div className="hidden sm:flex items-center gap-2 text-[10px] text-slate-500 shrink-0">
-          <span className="flex items-center gap-1 text-[#00e676]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00e676] animate-pulse" />
-            <span>Forming Candle (5s Tick)</span>
+          <span className="flex items-center gap-1 text-neon-lavender">
+            <span className="w-1.5 h-1.5 rounded-full bg-neon-lavender animate-pulse" />
+            <span>{hoveredCandle ? 'Crosshair locked' : 'Forming candle (5s tick)'}</span>
           </span>
         </div>
       </div>
 
-      {/* TradingView Lightweight Charts Viewport */}
-      <div className="relative w-full h-[400px] md:h-[500px] lg:h-[600px] min-w-0 bg-[#090a0f] rounded-xl border border-white/10 overflow-hidden shadow-inner touch-manipulation">
-        {candles.length === 0 && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-zinc-950/80 text-zinc-500 font-mono text-xs">
-            <Activity className="w-6 h-6 animate-pulse text-cyan-400 mb-2" />
-            <span>Streaming Candle History...</span>
+      {/* Lightweight Charts viewport */}
+      <div
+        className="relative w-full h-[400px] md:h-[500px] lg:h-[600px] min-w-0 rounded-xl border overflow-hidden shadow-inner touch-manipulation"
+        style={{ backgroundColor: T.background, borderColor: T.border }}
+      >
+        {candles.length === 0 && loadState === 'loading' && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#080711]/80 text-ink-muted font-mono text-xs">
+            <Activity className="w-6 h-6 animate-pulse text-neon-lavender mb-2" />
+            <span>Loading {timeframeLabel(selectedTimeframe)} candles…</span>
+            <span className="mt-1 text-[10px] text-ink-faint">4s request timeout</span>
           </div>
         )}
+
+        {candles.length === 0 && loadState === 'empty' && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#080711]/85 px-6 text-center font-mono text-xs text-ink-muted">
+            <CandlestickChart className="w-6 h-6 text-neon-lavender/60" />
+            <span className="font-semibold text-ink">
+              No {timeframeLabel(selectedTimeframe)} candles for {selectedSymbol} yet
+            </span>
+            <span className="max-w-xs text-[10px] text-ink-faint">
+              {selectedSymbol === 'US100'
+                ? 'US100 only publishes 5m bars during the New York session.'
+                : 'The engine has no closed bars for this timeframe yet.'}
+            </span>
+            <button
+              onClick={loadChartData}
+              className="mt-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[11px] text-ink-secondary hover:text-ink"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {candles.length === 0 && loadState === 'error' && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#080711]/85 px-6 text-center font-mono text-xs text-ink-muted">
+            <AlertTriangle className="w-6 h-6 text-loss" />
+            <span className="font-semibold text-ink">Chart data unavailable</span>
+            <span className="max-w-xs text-[10px] text-ink-faint">{loadError}</span>
+            <button
+              onClick={loadChartData}
+              className="mt-1 rounded-lg border border-loss/30 bg-loss/10 px-3 py-1.5 text-[11px] text-loss-bright hover:bg-loss/20"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         <div ref={chartContainerRef} className="w-full h-full" />
       </div>
 
-      {/* Institutional Legend & SMC Setup Overlay Key */}
+      {/* Overlay key */}
       <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-0.5 flex-wrap gap-2">
         <div className="flex items-center gap-3.5 flex-wrap">
           <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-xs bg-[#00e676] inline-block" />
+            <span className="w-2 h-2 rounded-xs bg-profit inline-block" />
             Bullish
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-xs bg-[#ff3366] inline-block" />
+            <span className="w-2 h-2 rounded-xs bg-loss inline-block" />
             Bearish
           </span>
           {showEMA && (
             <>
-              <span className="flex items-center gap-1 text-purple-400">
-                <span className="w-2.5 h-0.5 bg-purple-500 inline-block" /> EMA 20
+              <span className="flex items-center gap-1 text-neon-violet">
+                <span className="w-2.5 h-0.5 border-t border-dotted border-neon-violet inline-block" /> EMA 20
               </span>
-              <span className="flex items-center gap-1 text-cyan-400">
-                <span className="w-2.5 h-0.5 bg-cyan-400 inline-block" /> EMA 50
+              <span className="flex items-center gap-1 text-neon-lavender">
+                <span className="w-2.5 h-0.5 border-t border-dotted border-neon-lavender inline-block" /> EMA 50
               </span>
             </>
           )}
           {activePosition && (
             <>
-              <span className="flex items-center gap-1 text-cyan-300">
-                <span className="w-2.5 h-0.5 border-t-2 border-dashed border-cyan-400 inline-block" /> Entry
+              <span className="flex items-center gap-1 text-neon-lavender">
+                <span className="w-2.5 h-0.5 border-t border-dashed border-neon-lavender inline-block" /> Entry
               </span>
-              <span className="flex items-center gap-1 text-[#ff3366]">
-                <span className="w-2.5 h-0.5 border-t-2 border-dashed border-[#ff3366] inline-block" /> Stop Loss
+              <span className="flex items-center gap-1 text-loss">
+                <span className="w-2.5 h-0.5 border-t border-dashed border-loss inline-block" /> Stop Loss
               </span>
-              <span className="flex items-center gap-1 text-[#00e676]">
-                <span className="w-2.5 h-0.5 border-t-2 border-dashed border-[#00e676] inline-block" /> Take Profit
+              <span className="flex items-center gap-1 text-profit">
+                <span className="w-2.5 h-0.5 border-t border-dashed border-profit inline-block" /> Take Profit
               </span>
             </>
           )}
           {showSR && (
-            <span className="flex items-center gap-1 text-pink-400">
-              <span className="w-2 h-0.5 border-t border-dotted border-pink-400 inline-block" /> S/R Levels
+            <span className="flex items-center gap-1 text-neon-lavender">
+              <span className="w-2 h-0.5 border-t border-dotted border-neon-lavender inline-block" /> S/R Levels
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-2 text-zinc-500 text-[10px]">
-          <span>TradingView Lightweight v5</span>
+          <span>lightweight-charts v5</span>
           <span>•</span>
-          <span>FastAPI SMC Engine</span>
+          <span>engine candles</span>
         </div>
       </div>
     </div>
