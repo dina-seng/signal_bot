@@ -23,6 +23,7 @@ import {
   Activity,
   AlertTriangle,
   CandlestickChart,
+  Moon,
 } from 'lucide-react';
 import { PairSymbol, TradeSignal } from '../types';
 import {
@@ -944,6 +945,24 @@ export const TradingChart: React.FC<TradingChartProps> = ({
     ema50SeriesRef.current?.applyOptions({ visible: showEMA });
   }, [showEMA]);
 
+  // 7. Market-closed gate. A weekend (UTC) or a last candle older than 24h
+  // means the venue is shut and the flat/scrunched bars are not real price
+  // action. The clock tick lets the overlay clear itself the moment Monday
+  // arrives without waiting for a data refresh.
+  const [clockTick, setClockTick] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setClockTick(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const isMarketClosed = useMemo(() => {
+    const dayUtc = new Date(clockTick).getUTCDay();
+    if (dayUtc === 0 || dayUtc === 6) return true;
+    const latestCandle = candles.length > 0 ? candles[candles.length - 1] : null;
+    if (!latestCandle) return false;
+    return clockTick - latestCandle.time * 1000 > 24 * 60 * 60 * 1000;
+  }, [clockTick, candles]);
+
   // Current active display candle (either hovered or last forming candle)
   const lastCandle = candles.length > 0 ? candles[candles.length - 1] : null;
   const displayCandle = hoveredCandle || lastCandle;
@@ -1249,6 +1268,25 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         )}
 
         <div ref={chartContainerRef} className="w-full h-full" />
+
+        {isMarketClosed && (
+          <div
+            role="status"
+            className="absolute inset-0 z-30 flex items-center justify-center bg-[#080711]/45 backdrop-blur-[3px] p-4"
+          >
+            <div className="flex max-w-xs flex-col items-center gap-3 rounded-2xl border border-neon-lavender/25 bg-[#171126]/70 px-8 py-7 text-center shadow-[0_20px_60px_-20px_rgba(124,58,237,0.55)] backdrop-blur-xl">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border border-neon-lavender/30 bg-neon-violet/15">
+                <Moon className="h-5 w-5 text-neon-lavender" />
+              </span>
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold tracking-tight text-ink">Market Closed</h3>
+                <p className="text-[11px] leading-relaxed text-ink-muted">
+                  The markets are resting. See you Monday.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Overlay key */}
