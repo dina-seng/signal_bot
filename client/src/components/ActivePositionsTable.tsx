@@ -19,7 +19,8 @@ interface ActivePositionsTableProps {
   closedTrades?: ClosedTrade[];
   orbPaperTrades?: OrbPaperTrade[];
   isLoading?: boolean;
-  onClosePosition: (id: string, symbol: string) => void;
+  isAdmin?: boolean;
+  onClosePosition?: (id: string, symbol: string) => void;
 }
 
 export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
@@ -27,8 +28,10 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
   closedTrades = [],
   orbPaperTrades = [],
   isLoading = false,
+  isAdmin = false,
   onClosePosition,
 }) => {
+  const canClose = isAdmin && typeof onClosePosition === 'function';
   const [activeTab, setActiveTab] = useState<'open' | 'closed' | 'orb_paper'>('open');
 
   const totalFloatingPnl = positions.reduce((acc, p) => acc + (p.pnl || 0), 0);
@@ -145,14 +148,16 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
                 <th scope="col" className="py-2.5 px-3.5 text-right">SL</th>
                 <th scope="col" className="py-2.5 px-3.5 text-right">TP</th>
                 <th scope="col" className="py-2.5 px-3.5 text-right">P&amp;L ($ / Pips)</th>
-                <th scope="col" className="py-2.5 px-3.5 text-center">Action</th>
+                {canClose && (
+                  <th scope="col" className="py-2.5 px-3.5 text-center">Action</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06] text-[11px]">
               {isLoading ? (
                 [0, 1, 2].map((row) => (
                   <tr key={row}>
-                    {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((cell) => (
+                    {(canClose ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : [0, 1, 2, 3, 4, 5, 6, 7]).map((cell) => (
                       <td key={cell} className="py-2.5 px-3.5">
                         <div className="h-3 w-full animate-pulse rounded bg-white/[0.07]" />
                       </td>
@@ -238,16 +243,18 @@ export const ActivePositionsTable: React.FC<ActivePositionsTableProps> = ({
                         </div>
                       </td>
 
-                      {/* Action */}
-                      <td className="py-2.5 px-3.5 text-center">
-                        <button
-                          onClick={() => onClosePosition(pos.id, pos.symbol)}
-                          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-white/[0.08] bg-white/[0.03] p-1 text-ink-muted transition-colors hover:border-loss/40 hover:bg-loss/10 hover:text-loss-bright md:min-h-0 md:min-w-0"
-                          title={`Close ${pos.symbol} position #${pos.id}`}
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
+                      {/* Action (admin-only) */}
+                      {canClose && (
+                        <td className="py-2.5 px-3.5 text-center">
+                          <button
+                            onClick={() => onClosePosition!(pos.id, pos.symbol)}
+                            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-white/[0.08] bg-white/[0.03] p-1 text-ink-muted transition-colors hover:border-loss/40 hover:bg-loss/10 hover:text-loss-bright md:min-h-0 md:min-w-0"
+                            title={`Close ${pos.symbol} position #${pos.id}`}
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

@@ -9,6 +9,7 @@ from sqlalchemy import select, desc
 from app.core.database import get_db
 from app.core.logging import logger
 from app.core.config import ACTIVE_SYMBOLS, settings
+from app.core.security import require_admin
 from app.api.deps import get_ingestion_service, get_provider
 from app.models.candle import Candle
 from app.schemas.candle import CandleResponse, IngestionReport
@@ -321,7 +322,7 @@ def get_candles(
     return records
 
 
-@router.post("/sync", response_model=List[IngestionReport])
+@router.post("/sync", response_model=List[IngestionReport], dependencies=[Depends(require_admin)])
 async def sync_market_data(
     payload: Optional[IngestionRequest] = None,
     ingestion_service: IngestionService = Depends(get_ingestion_service),

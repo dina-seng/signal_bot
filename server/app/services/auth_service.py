@@ -77,6 +77,8 @@ class AuthService:
                 user.username = record.username
             if record.first_name:
                 user.first_name = record.first_name
+            if settings.ADMIN_TELEGRAM_ID == record.telegram_id and not user.is_admin:
+                user.is_admin = True
         db.commit()
         db.refresh(user)
         return user

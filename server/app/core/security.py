@@ -11,9 +11,16 @@ import hmac
 import json
 import secrets
 import time
+import uuid
 from typing import Any, Dict, Optional
 
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
+from app.core.database import get_db
+from app.models.user import User
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -81,6 +88,54 @@ def extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
         return None
     token = token.strip()
     return token or None
+
+
+def require_admin(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    """FastAPI dependency that restricts state-mutating routes to admin users.
+
+    Verifies the Bearer JWT, resolves the ``User`` record from the database,
+    and raises ``403 Forbidden`` if either the token claim or DB record lacks
+    admin privileges. When ``settings.AUTH_ENABLED`` is False and no
+    ``Authorization`` header is supplied (legacy unauthenticated test suite),
+    allows the request through.
+    """
+    auth_header = request.headers.get("authorization")
+    claims = getattr(request.state, "user", None)
+    if not claims:
+        claims = decode_session_token(extract_bearer_token(auth_header))
+
+    if not claims:
+        if not settings.AUTH_ENABLED and not auth_header:
+            return None
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+        )
+
+    try:
+        user_uuid = uuid.UUID(str(claims.get("sub")))
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session subject",
+        )
+
+    user = db.scalars(select(User).where(User.id == user_uuid)).first()
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session user no longer exists",
+        )
+
+    if not bool(claims.get("admin")) or not bool(user.is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
+        )
+    return user
 
 
 def telegram_widget_data_check_string(payload: Dict[str, Any]) -> str:
