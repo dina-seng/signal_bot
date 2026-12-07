@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
+from app.core.security import require_admin
 from app.api.deps import get_backtest_service
 from app.schemas.backtesting import (
     BacktestRequest,
@@ -31,7 +32,7 @@ def _normalize_symbol(symbol: str) -> str:
     return clean_symbol
 
 
-@router.post("/run", response_model=BacktestResultResponse)
+@router.post("/run", response_model=BacktestResultResponse, dependencies=[Depends(require_admin)])
 def run_backtest(
     request: BacktestRequest,
     db: Session = Depends(get_db),
@@ -62,7 +63,7 @@ def execute_stateless_backtest(
         raise HTTPException(status_code=500, detail=f"Stateless simulation failed: {str(e)}")
 
 
-@router.post("/optimize", response_model=ParameterSweepResponse)
+@router.post("/optimize", response_model=ParameterSweepResponse, dependencies=[Depends(require_admin)])
 def optimize_parameters(
     request: ParameterSweepRequest,
     db: Session = Depends(get_db),
@@ -104,7 +105,7 @@ def get_backtest_run_details(
     return result
 
 
-@router.delete("/runs/{run_id}")
+@router.delete("/runs/{run_id}", dependencies=[Depends(require_admin)])
 def delete_backtest_run(
     run_id: int,
     db: Session = Depends(get_db),

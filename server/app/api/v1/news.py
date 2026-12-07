@@ -9,6 +9,7 @@ from sqlalchemy import select, desc
 from app.core.database import get_db
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.security import require_admin
 from app.api.deps import (
     get_news_filter_engine,
     get_news_ingestion_service,
@@ -184,7 +185,7 @@ def check_news_blackout(
 
 
 
-@router.post("/sync", response_model=NewsSyncReport)
+@router.post("/sync", response_model=NewsSyncReport, dependencies=[Depends(require_admin)])
 async def sync_economic_calendar(
     ingestion_service: NewsIngestionService = Depends(get_news_ingestion_service),
 ):

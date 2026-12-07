@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
+from app.core.security import require_admin
 from app.api.deps import get_paper_trading_service
 from app.models.candle import Candle
 from app.models.paper import PaperTrade, VirtualAccount
@@ -183,7 +184,7 @@ def get_paper_summary(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-@router.post("/account/create", response_model=VirtualAccountResponse)
+@router.post("/account/create", response_model=VirtualAccountResponse, dependencies=[Depends(require_admin)])
 def create_virtual_account(
     request: VirtualAccountCreate,
     db: Session = Depends(get_db),
@@ -193,7 +194,7 @@ def create_virtual_account(
     return service.create_virtual_account(db=db, request=request)
 
 
-@router.post("/account/deposit", response_model=VirtualAccountResponse)
+@router.post("/account/deposit", response_model=VirtualAccountResponse, dependencies=[Depends(require_admin)])
 def deposit_virtual_funds(
     request: AccountDepositRequest,
     account_id: Optional[int] = Query(None),
@@ -207,7 +208,7 @@ def deposit_virtual_funds(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-@router.post("/account/reset", response_model=VirtualAccountResponse)
+@router.post("/account/reset", response_model=VirtualAccountResponse, dependencies=[Depends(require_admin)])
 def reset_virtual_account(
     request: AccountResetRequest,
     account_id: Optional[int] = Query(None),
@@ -221,7 +222,7 @@ def reset_virtual_account(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-@router.post("/orders", response_model=PaperTradeResponse)
+@router.post("/orders", response_model=PaperTradeResponse, dependencies=[Depends(require_admin)])
 def place_paper_order(
     order: PaperOrderCreate,
     db: Session = Depends(get_db),
@@ -237,7 +238,7 @@ def place_paper_order(
         raise HTTPException(status_code=500, detail=f"Order execution failed: {str(e)}")
 
 
-@router.post("/orders/from-signal", response_model=PaperTradeResponse, status_code=201)
+@router.post("/orders/from-signal", response_model=PaperTradeResponse, status_code=201, dependencies=[Depends(require_admin)])
 def trade_from_signal(
     request: AutoTradeSignalRequest,
     db: Session = Depends(get_db),
@@ -337,7 +338,7 @@ def get_trade_by_id(
     return trade
 
 
-@router.put("/positions/{trade_id}/modify", response_model=PaperTradeResponse)
+@router.put("/positions/{trade_id}/modify", response_model=PaperTradeResponse, dependencies=[Depends(require_admin)])
 def modify_position_levels(
     trade_id: int,
     request: PaperPositionModifyRequest,
@@ -351,7 +352,7 @@ def modify_position_levels(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.post("/positions/{trade_id}/close", response_model=PaperTradeResponse)
+@router.post("/positions/{trade_id}/close", response_model=PaperTradeResponse, dependencies=[Depends(require_admin)])
 def close_position(
     trade_id: int,
     request: PaperPositionCloseRequest,
@@ -365,7 +366,7 @@ def close_position(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.post("/monitor/sync", response_model=PositionSyncReport)
+@router.post("/monitor/sync", response_model=PositionSyncReport, dependencies=[Depends(require_admin)])
 def sync_market_prices(
     prices: Optional[Dict[str, float]] = None,
     db: Session = Depends(get_db),

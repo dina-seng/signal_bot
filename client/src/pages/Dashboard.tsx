@@ -859,14 +859,20 @@ export const Dashboard: React.FC<DashboardProps> = ({ initialTab = 'dashboard' }
     }
   };
 
-  // Close position handler calling backend API
+  // Close position handler calling backend API (admin-only)
   const handleClosePosition = async (id: string, symbol: string) => {
+    if (!isAdmin) {
+      addToast('warning', 'Permission Denied', 'Only administrators can close positions.');
+      return;
+    }
     try {
       if (isApiConnected) {
         await quantViewApi.closePosition(id);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Backend close position returned error:', err);
+      addToast('warning', 'Close Failed', err?.message || 'Could not close position.');
+      return;
     }
 
     // Optimistic / local state update
@@ -911,6 +917,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ initialTab = 'dashboard' }
 
   // Manual synchronization of economic calendar from live provider
   const handleSyncNews = async () => {
+    if (!isAdmin) return;
     setIsSyncingCalendar(true);
     try {
       await quantViewApi.syncNewsCalendar();
@@ -929,6 +936,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ initialTab = 'dashboard' }
 
   // Manually trigger background scanner cycle
   const handleTriggerScannerCycle = async () => {
+    if (!isAdmin) return;
     setIsTriggeringScanner(true);
     try {
       await quantViewApi.triggerScannerCycle('1h', true, true);
@@ -1409,7 +1417,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ initialTab = 'dashboard' }
                   closedTrades={closedTrades}
                   orbPaperTrades={orbPaperData?.trades || []}
                   isLoading={isInitialLoading}
-                  onClosePosition={handleClosePosition}
+                  isAdmin={isAdmin}
+                  onClosePosition={isAdmin ? handleClosePosition : undefined}
                 />
               </GlassCard>
 
@@ -1541,7 +1550,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ initialTab = 'dashboard' }
                   closedTrades={closedTrades}
                   orbPaperTrades={orbPaperData?.trades || []}
                   isLoading={isInitialLoading}
-                  onClosePosition={handleClosePosition}
+                  isAdmin={isAdmin}
+                  onClosePosition={isAdmin ? handleClosePosition : undefined}
                 />
               </GlassCard>
             </div>
@@ -1558,7 +1568,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ initialTab = 'dashboard' }
                   isLoading={isInitialLoading}
                   isSyncingCalendar={isSyncingCalendar}
                   onToggleBlackout={handleToggleBlackout}
-                  onSyncCalendar={handleSyncNews}
+                  onSyncCalendar={isAdmin ? handleSyncNews : undefined}
                 />
               </GlassCard>
             </div>

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal, get_db
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.security import require_admin
 from app.api.deps import get_telegram_bot_service
 from app.schemas.telegram import (
     ScannerStatusResponse,
@@ -51,7 +52,7 @@ async def _run_command_in_background(
         db.close()
 
 
-@router.post("/broadcast", response_model=TelegramMessageResponse)
+@router.post("/broadcast", response_model=TelegramMessageResponse, dependencies=[Depends(require_admin)])
 async def broadcast_telegram_message(
     request: TelegramMessageRequest,
     service: TelegramBotService = Depends(get_telegram_bot_service),
@@ -60,7 +61,7 @@ async def broadcast_telegram_message(
     return await service.broadcast_message(request=request)
 
 
-@router.post("/command", response_model=TelegramCommandResponse)
+@router.post("/command", response_model=TelegramCommandResponse, dependencies=[Depends(require_admin)])
 async def process_telegram_command(
     request: TelegramCommandRequest,
     db: Session = Depends(get_db),
@@ -178,7 +179,7 @@ def get_bot_status(
     return service.get_bot_status()
 
 
-@router.post("/scanner/trigger", response_model=ScannerTriggerResponse)
+@router.post("/scanner/trigger", response_model=ScannerTriggerResponse, dependencies=[Depends(require_admin)])
 async def trigger_scanner_cycle(
     timeframe: str = Query("1h", description="Timeframe to scan (e.g. 1h, 15m)"),
     broadcast: bool = Query(True, description="Whether to broadcast newly qualified signals to Telegram"),
